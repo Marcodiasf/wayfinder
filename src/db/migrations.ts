@@ -1,0 +1,80 @@
+import type { Db } from './types';
+
+/**
+ * Migrações versionadas com `PRAGMA user_version`.
+ * Para alterar o esquema, acrescenta uma nova entrada no fim (nunca edites uma já publicada).
+ *
+ * Fases seguintes previstas:
+ *  - Fase 3: tabela `itinerary_days` (ordem das paragens, distância, tempo, transporte).
+ *  - Fase 5: tabelas `track_points` (percurso GPS) e `explored_streets`.
+ */
+export const MIGRATIONS: string[] = [
+  // v1 – Fase 1: definições, viagens, alojamentos e pontos de interesse.
+  `
+  CREATE TABLE settings (
+    key   TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE trips (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    origin      TEXT    NOT NULL,
+    destination TEXT    NOT NULL,
+    days        INTEGER NOT NULL CHECK (days >= 1),
+    start_date  TEXT,
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL
+  );
+
+  CREATE TABLE lodgings (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    address    TEXT,
+    latitude   REAL,
+    longitude  REAL,
+    from_day   INTEGER NOT NULL,
+    to_day     INTEGER NOT NULL,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL,
+    CHECK (to_day >= from_day)
+  );
+  CREATE INDEX idx_lodgings_trip ON lodgings(trip_id);
+
+  CREATE TABLE pois (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    address    TEXT,
+    latitude   REAL,
+    longitude  REAL,
+    category   TEXT    NOT NULL,
+    favorite   INTEGER NOT NULL DEFAULT 0,
+    visited    INTEGER NOT NULL DEFAULT 0,
+    visited_at TEXT,
+    pinned_day INTEGER,
+    notes      TEXT,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+  );
+  CREATE INDEX idx_pois_trip ON pois(trip_id);
+  `,
+];
+
+export async function migrate(db: Db): Promise<void> {
+  // As chaves estrangeiras têm de ser ativadas em cada ligação.
+  await db.execAsync('PRAGMA foreign_keys = ON;');
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+  let version = row?.user_version ?? 0;
+
+  while (version < MIGRATIONS.length) {
+    const sql = MIGRATIONS[version];
+    const next = version + 1;
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(sql);
+      await db.execAsync(`PRAGMA user_version = ${next}`);
+    });
+    version = next;
+  }
+}
