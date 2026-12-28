@@ -4,8 +4,10 @@ import type { Db } from './types';
  * Migrações versionadas com `PRAGMA user_version`.
  * Para alterar o esquema, acrescenta uma nova entrada no fim (nunca edites uma já publicada).
  *
+ * A distribuição e a ordem das paragens (Fase 3) são calculadas a partir dos pontos,
+ * por isso não são guardadas: só o transporte escolhido à mão e a cache das rotas.
+ *
  * Fases seguintes previstas:
- *  - Fase 3: tabela `itinerary_days` (ordem das paragens, distância, tempo, transporte).
  *  - Fase 5: tabelas `track_points` (percurso GPS) e `explored_streets`.
  */
 export const MIGRATIONS: string[] = [
@@ -59,6 +61,22 @@ export const MIGRATIONS: string[] = [
     updated_at TEXT    NOT NULL
   );
   CREATE INDEX idx_pois_trip ON pois(trip_id);
+  `,
+
+  // v2 – Fase 3: transporte escolhido por dia e cache das rotas calculadas.
+  `
+  CREATE TABLE itinerary_modes (
+    trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    day     INTEGER NOT NULL,
+    mode    TEXT    NOT NULL,
+    PRIMARY KEY (trip_id, day)
+  );
+
+  CREATE TABLE route_cache (
+    key        TEXT PRIMARY KEY NOT NULL,
+    data       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
   `,
 ];
 

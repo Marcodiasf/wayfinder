@@ -2,19 +2,34 @@
 
 App de viagens em React Native com Expo (SDK 58). Especificação completa em [`SPEC.md`](./SPEC.md).
 
-**Estado:** Fase 1 concluída: viagens, pontos de interesse, alojamentos, idiomas e unidades, com base de dados local.
+**Estado:** Fases 1 a 3 concluídas: viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3). Só Android, por agora.
 
 ## Arrancar
 
+A partir da Fase 2 a app usa o MapLibre, que tem código nativo e **não corre no Expo Go**. Usa-se uma *development build*: uma versão de desenvolvimento da app, instalada uma vez no telemóvel Android.
+
+### 1. Gerar e instalar a development build (só quando mudam módulos nativos)
+
 ```bash
 npm install
-npx expo start          # depois: a (Android), i (iOS) ou w (web)
+npx eas-cli@latest login          # conta Expo gratuita
+npx eas-cli@latest build --profile development --platform android
 ```
 
-A app usa `expo-sqlite`, `expo-router` e `expo-localization`, que fazem parte do Expo Go, por isso pode ser testada diretamente no Expo Go.
+No fim, o EAS mostra um link e um código QR para descarregar o APK. Abre-o no telemóvel e instala-o (o Android pede para permitir instalar apps desta origem).
+
+### 2. Desenvolver no dia a dia
 
 ```bash
-npm test                # testes de domínio e da base de dados (Node, sem telemóvel)
+npx expo start
+```
+
+Abre a app **Wayfinder** instalada no telemóvel (não o Expo Go) e lê o código QR, ou escolhe o servidor na lista. As alterações em código JavaScript aparecem logo, sem novo build. Só é preciso repetir o passo 1 quando se acrescenta ou atualiza um módulo nativo.
+
+### Testes
+
+```bash
+npm test                # domínio, base de dados, geografia e pesquisa de locais (Node, sem telemóvel)
 npm run typecheck       # TypeScript da app e dos testes
 ```
 
@@ -26,6 +41,36 @@ npm run typecheck       # TypeScript da app e dos testes
 - **Dias:** pré-visualização do roteiro (alojamento e pontos fixados em cada dia, e pontos ainda sem dia).
 - **Definições:** português (Portugal), espanhol e inglês; sistema métrico ou imperial; distância para marcar automaticamente como visitado (para a Fase 5). Na primeira execução, o idioma e as unidades seguem o dispositivo.
 
+## O que a Fase 2 faz
+
+- **Mapa da viagem** (botão «Ver no mapa» no detalhe da viagem): pontos com a cor e o símbolo da categoria, estrela nos favoritos, aspeto esbatido nos visitados e alojamentos com um marcador próprio. Enquadra tudo automaticamente.
+- **Filtros no mapa**: os mesmos da lista (favoritos, visitados ou por visitar, categorias, dia).
+- **Toque num marcador**: cartão com detalhes, distância ao alojamento (do dia fixado ou o mais próximo), favorito, visitado e editar.
+- **A minha localização**: a autorização só é pedida quando tocas no botão; a posição atualiza-se em tempo real.
+- **Pesquisa de locais** nos formulários de pontos e alojamentos: preenche nome, morada e coordenadas; num ponto novo sugere a categoria a partir das etiquetas do OpenStreetMap.
+
+Serviços usados (gratuitos, sem chave):
+- Mapa base: [OpenFreeMap](https://openfreemap.org) (`src/services/mapStyle.ts`).
+- Pesquisa: [Nominatim](https://nominatim.org) do OpenStreetMap (`src/services/geocoding.ts`). As regras de uso obrigam a: no máximo 1 pedido por segundo, User-Agent que identifica a app, pesquisa só quando o utilizador pede (sem autocompletar) e cache de resultados. Tudo isto já está implementado.
+
+Para trocar para MapTiler ou Mapbox basta mudar estes dois ficheiros.
+
+## O que a Fase 3 faz
+
+- **Roteiro automático** (separador Dias): os pontos fixados ficam no seu dia; os outros são distribuídos pelos dias, agrupando os que estão perto e com um número de paragens equilibrado. Para mudar um ponto de dia, fixa-o.
+- **Ordem das paragens**: o percurso mais curto com início e fim no alojamento desse dia.
+- **Para cada dia**: paragens numeradas, distância e tempo de cada troço e do dia, e transporte sugerido (a pé, bicicleta, táxi ou carro, conforme as distâncias), que podes mudar.
+- **Rotas no mapa**: uma linha por dia, com a cor do dia. Ao filtrar um dia, os marcadores mostram a ordem das paragens.
+- **Rotas reais pelas ruas** com o [OpenRouteService](https://openrouteservice.org) (plano gratuito: 2.000 rotas por dia). As rotas ficam guardadas no telemóvel durante 30 dias, para gastar menos pedidos e funcionarem sem rede. Sem chave, a app mostra estimativas (linha tracejada).
+
+### Configurar a chave do OpenRouteService
+
+1. Cria uma conta gratuita em [account.heigit.org](https://account.heigit.org) (a HeiGIT mantém o OpenRouteService) e, no painel, em *Tokens*, cria um token do plano *Standard*.
+2. Na pasta do projeto, copia `.env.example` para `.env.local` e cola a chave a seguir a `EXPO_PUBLIC_ORS_API_KEY=`.
+3. Pára e volta a arrancar o `npx expo start` (as variáveis só são lidas no arranque).
+
+O `.env.local` não vai para o Git. Atenção: a chave fica dentro da app; na Fase 4 passa para o servidor intermédio.
+
 ## Organização
 
 ```
@@ -34,13 +79,14 @@ src/
     index.tsx             Lista de viagens
     settings.tsx          Definições
     trips/new.tsx
-    trips/[tripId]/       Detalhe (separadores Pontos/Alojamentos/Dias), edição, pontos e alojamentos
+    trips/[tripId]/       Detalhe (Pontos/Alojamentos/Dias), mapa (map.tsx), edição, pontos e alojamentos
   components/             Componentes de interface (ui/, forms/, trip/, CategoryIcon, PoiRow…)
   db/
     migrations.ts         Esquema versionado (PRAGMA user_version)
     repositories/         Acesso a dados: trips, pois, lodgings, settings
     types.ts              Interface `Db` (subconjunto do expo-sqlite, testável em Node)
-  domain/                 Lógica pura sem React: tipos, categorias, unidades, datas, validação, filtros
+  domain/                 Lógica pura sem React: tipos, categorias, unidades, datas, validação, filtros, geografia, roteiro
+  services/               Serviços externos: estilo do mapa, pesquisa de locais e rotas
   i18n/                   i18next + traduções (pt-PT é a referência; chaves tipadas)
   settings/               Contexto de definições (idioma, unidades)
   theme/                  Cores claras/escuras, espaçamentos
@@ -52,17 +98,12 @@ Regras seguidas:
 - Todo o texto visível vem das traduções; um teste garante que as três línguas têm as mesmas chaves.
 - Os repositórios recebem uma interface `Db`, por isso a mesma lógica SQL é testada em Node.
 
-## Preparação para a Fase 2 (mapa)
+## Preparação para a Fase 4 (agente IA)
 
-- Pontos e alojamentos já têm `latitude`/`longitude` (opcionais) na base de dados e `coordinates` no modelo. A pesquisa de locais só tem de as preencher.
-- `CATEGORIES` (cor + ícone Ionicons) e `CategoryIcon` (incluindo o aspeto de visitado) servem também para os marcadores.
-- `PoiFilter` / `filterPois` já cobrem os filtros que o mapa pede: dia, categoria, favoritos e visitados.
-- O detalhe da viagem tem um tipo `Tab`; o mapa entra como novo separador.
-- `lodgingForDay` indica o alojamento de partida de cada dia (base da Fase 3).
-- Novas tabelas entram como novas entradas em `MIGRATIONS` (previstas: `itinerary_days`, `track_points`, `explored_streets`).
-
-O MapLibre (`@maplibre/maplibre-react-native`) tem código nativo e não corre no Expo Go: a partir da Fase 2 é preciso uma *development build* (`npx expo run:android` / `run:ios` ou `eas build --profile development`).
+- O roteiro é calculado por `planItinerary` a partir dos pontos: o agente só precisa de acrescentar, retirar ou fixar pontos e o roteiro atualiza-se sozinho.
+- As chaves (OpenRouteService e Claude) devem passar para um servidor intermédio; `services/routing.ts` é o único sítio que fala com o serviço de rotas.
+- Novas tabelas entram como novas entradas em `MIGRATIONS` (previstas para a Fase 5: `track_points`, `explored_streets`).
 
 ## Web
 
-A web serve só para pré-visualizar. O `metro.config.js` já tem a configuração que o `expo-sqlite` pede (ficheiros `.wasm` e cabeçalhos COOP/COEP). Para publicar na web, o servidor tem de enviar os mesmos cabeçalhos.
+A web serve só para pré-visualizar os ecrãs que não usam o mapa. O `metro.config.js` já tem a configuração que o `expo-sqlite` pede (ficheiros `.wasm` e cabeçalhos COOP/COEP). Para publicar na web, o servidor tem de enviar os mesmos cabeçalhos.

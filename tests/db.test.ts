@@ -120,3 +120,31 @@ describe('base de dados', () => {
     assert.deepEqual(await settings.load(fallback), { language: 'es', units: 'imperial', autoVisitRadiusM: 50 });
   });
 });
+
+describe('roteiro na base de dados', () => {
+  it('guarda o transporte por dia e a cache de rotas', async () => {
+    const { createItineraryRepo } = await import('../src/db/repositories/itinerary');
+    const db = createNodeDb();
+    await migrate(db);
+    const trips = createTripsRepo(db);
+    const tripId = await trips.create({ name: 'T', origin: 'A', destination: 'B', days: 2, startDate: null });
+    let today = new Date('2027-01-01T00:00:00Z');
+    const repo = createItineraryRepo(db, () => today);
+
+    await repo.setMode(tripId, 1, 'cycling');
+    await repo.setMode(tripId, 1, 'taxi');
+    assert.deepEqual(await repo.getModes(tripId), { 1: 'taxi' });
+    await repo.setMode(tripId, 1, null);
+    assert.deepEqual(await repo.getModes(tripId), {});
+
+    const route = { distanceM: 1, durationS: 2, geometry: [[1, 2]] as [number, number][], legs: [] };
+    await repo.putCachedRoute('k', route);
+    assert.deepEqual(await repo.getCachedRoute('k'), route);
+    today = new Date('2027-03-01T00:00:00Z');
+    assert.equal(await repo.getCachedRoute('k'), null, 'cache expira ao fim de 30 dias');
+
+    await repo.setMode(tripId, 2, 'car');
+    await trips.remove(tripId);
+    assert.deepEqual(await repo.getModes(tripId), {});
+  });
+});

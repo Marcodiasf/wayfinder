@@ -12,10 +12,13 @@ export function PoiFilterBar({
   filter,
   onChange,
   days,
+  showSearch = true,
 }: {
   filter: PoiFilter;
   onChange: (f: PoiFilter) => void;
   days: number;
+  /** No mapa a pesquisa por texto fica escondida para não tapar o mapa. */
+  showSearch?: boolean;
 }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -27,6 +30,7 @@ export function PoiFilterBar({
 
   return (
     <View style={styles.wrap}>
+      {showSearch && (
       <View style={[styles.search, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Ionicons name="search" size={18} color={colors.textMuted} />
         <TextInput
@@ -47,6 +51,7 @@ export function PoiFilterBar({
           />
         )}
       </View>
+      )}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
         <Chip

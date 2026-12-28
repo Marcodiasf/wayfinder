@@ -49,3 +49,12 @@ function roundTo(value: number, decimals: number): number {
   const f = 10 ** decimals;
   return Math.round(value * f) / f;
 }
+
+/** Formata uma duração: "25 min", "1 h 05 min". As abreviaturas servem para pt, es e en. */
+export function formatDuration(seconds: number): string {
+  const totalMin = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} h ${String(m).padStart(2, '0')} min` : `${h} h`;
+}

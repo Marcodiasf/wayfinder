@@ -4,9 +4,10 @@ import { StyleSheet, View } from 'react-native';
 
 import { DayPicker } from '@/components/DayPicker';
 import { FormScreen } from '@/components/forms/FormScreen';
+import { PlaceSearch } from '@/components/PlaceSearch';
 import { Button, Chip, FormField, Input, ToggleRow, type IconName } from '@/components/ui';
 import { CATEGORIES, CATEGORY_IDS, FAVORITE_COLOR } from '@/domain/categories';
-import type { PoiInput, Trip } from '@/domain/types';
+import type { Coordinates, PoiInput, Trip } from '@/domain/types';
 import { hasErrors, validatePoi, type ValidationErrors } from '@/domain/validation';
 import { useTheme } from '@/theme';
 
@@ -24,11 +25,14 @@ const EMPTY: PoiInput = {
 export function PoiForm({
   trip,
   initial,
+  near,
   onSubmit,
   onDelete,
 }: {
   trip: Trip;
   initial?: PoiInput;
+  /** Centro da viagem, para dar prioridade a resultados próximos na pesquisa. */
+  near?: Coordinates | null;
   onSubmit: (input: PoiInput) => Promise<void>;
   onDelete?: () => void;
 }) {
@@ -60,13 +64,30 @@ export function PoiForm({
         </>
       }
     >
+      <FormField label={t('places.search')} optionalLabel={t('common.optional')}>
+        <PlaceSearch
+          coordinates={form.coordinates}
+          near={near}
+          onClear={() => set('coordinates', null)}
+          onPick={(place) =>
+            setForm((f) => ({
+              ...f,
+              name: f.name.trim() ? f.name : place.name,
+              address: place.address || f.address,
+              coordinates: place.coordinates,
+              // Num ponto novo, aproveita a categoria sugerida pelo OpenStreetMap.
+              category: !initial && place.suggestedCategory ? place.suggestedCategory : f.category,
+            }))
+          }
+        />
+      </FormField>
+
       <FormField label={t('pois.name')} error={errors.name && t(`errors.${errors.name}`)}>
         <Input
           value={form.name}
           onChangeText={(v) => set('name', v)}
           placeholder={t('pois.namePlaceholder')}
           invalid={!!errors.name}
-          autoFocus={!initial}
         />
       </FormField>
 

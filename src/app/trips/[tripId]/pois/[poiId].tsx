@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { PoiForm } from '@/components/forms/PoiForm';
 import { EmptyState } from '@/components/ui';
+import { loadTripCenter } from '@/db/tripCenter';
 import { useRepos } from '@/db/useRepos';
 import { useFocusData } from '@/hooks/useFocusData';
 import { confirmDestructive } from '@/utils/confirm';
@@ -15,16 +16,18 @@ export default function EditPoiScreen() {
   const repos = useRepos();
   const { data } = useFocusData(async () => ({
     trip: await repos.trips.get(tripId),
+    center: await loadTripCenter(repos, tripId),
     poi: await repos.pois.get(poiId),
   }));
 
   if (!data) return null;
-  const { trip, poi } = data;
+  const { trip, poi, center } = data;
   if (!trip || !poi) return <EmptyState icon="alert-circle-outline" title={t('errors.notFound')} />;
 
   return (
     <PoiForm
       trip={trip}
+      near={center}
       initial={poi}
       onSubmit={async (input) => {
         await repos.pois.update(poiId, input);

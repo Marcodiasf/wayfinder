@@ -1,6 +1,7 @@
 import { useSQLiteContext } from 'expo-sqlite';
 import { useMemo } from 'react';
 
+import { createItineraryRepo } from './repositories/itinerary';
 import { createLodgingsRepo } from './repositories/lodgings';
 import { createPoisRepo } from './repositories/pois';
 import { createTripsRepo } from './repositories/trips';
@@ -13,6 +14,7 @@ export function useRepos() {
       trips: createTripsRepo(db),
       pois: createPoisRepo(db),
       lodgings: createLodgingsRepo(db),
+      itinerary: createItineraryRepo(db),
     }),
     [db],
   );

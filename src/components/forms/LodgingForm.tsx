@@ -3,14 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
 import { FormScreen } from '@/components/forms/FormScreen';
+import { PlaceSearch } from '@/components/PlaceSearch';
 import { Button, FormField, Input, Stepper } from '@/components/ui';
-import type { LodgingInput, Trip } from '@/domain/types';
+import type { Coordinates, LodgingInput, Trip } from '@/domain/types';
 import { hasErrors, validateLodging, type ValidationErrors } from '@/domain/validation';
 
 export function LodgingForm({
   trip,
   initial,
   suggestedFromDay = 1,
+  near,
   onSubmit,
   onDelete,
 }: {
@@ -18,6 +20,7 @@ export function LodgingForm({
   initial?: LodgingInput;
   /** Primeiro dia ainda sem alojamento, para pré-preencher. */
   suggestedFromDay?: number;
+  near?: Coordinates | null;
   onSubmit: (input: LodgingInput) => Promise<void>;
   onDelete?: () => void;
 }) {
@@ -53,13 +56,27 @@ export function LodgingForm({
         </>
       }
     >
+      <FormField label={t('places.search')} optionalLabel={t('common.optional')}>
+        <PlaceSearch
+          coordinates={form.coordinates}
+          near={near}
+          onClear={() => set('coordinates', null)}
+          onPick={(place) =>
+            setForm((f) => ({
+              ...f,
+              name: f.name.trim() ? f.name : place.name,
+              address: place.address || f.address,
+              coordinates: place.coordinates,
+            }))
+          }
+        />
+      </FormField>
       <FormField label={t('lodgings.name')} error={err('name')}>
         <Input
           value={form.name}
           onChangeText={(v) => set('name', v)}
           placeholder={t('lodgings.namePlaceholder')}
           invalid={!!errors.name}
-          autoFocus={!initial}
         />
       </FormField>
       <FormField label={t('lodgings.address')} optionalLabel={t('common.optional')} hint={t('pois.addressHint')}>
