@@ -134,7 +134,19 @@ export default function TripMapScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Stack.Screen options={{ title: trip.name }} />
+      <Stack.Screen
+        options={{
+          title: trip.name,
+          headerRight: () => (
+            <IconButton
+              icon="sparkles-outline"
+              color={colors.primary}
+              label={t('agent.open')}
+              onPress={() => router.push({ pathname: '/trips/[tripId]/agent', params: { tripId: String(id) } })}
+            />
+          ),
+        }}
+      />
       <Map
         style={StyleSheet.absoluteFill}
         mapStyle={mapStyleFor(dark)}

@@ -2,7 +2,7 @@
 
 App de viagens em React Native com Expo (SDK 58). Especificação completa em [`SPEC.md`](./SPEC.md).
 
-**Estado:** Fases 1 a 3 concluídas: viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3). Só Android, por agora.
+**Estado:** Fases 1 a 4 concluídas: viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3); agente IA (Fase 4). Só Android, por agora.
 
 ## Arrancar
 
@@ -71,6 +71,26 @@ Para trocar para MapTiler ou Mapbox basta mudar estes dois ficheiros.
 
 O `.env.local` não vai para o Git. Atenção: a chave fica dentro da app; na Fase 4 passa para o servidor intermédio.
 
+## O que a Fase 4 faz
+
+- **Assistente IA** (ícone ✨ no detalhe da viagem e no mapa), sempre no idioma escolhido:
+  - **Sugerir pontos**: 5 a 8 sítios novos com categoria e justificação; **Adicionar** cria o ponto e procura logo a localização.
+  - **Rever o roteiro**: propõe mudanças de dia com o motivo; **Aplicar** fixa o ponto nesse dia e o roteiro recalcula-se.
+  - **Transportes**: conselho por dia, incluindo metro, autocarro e comboio; **Usar** aplica o transporte ao dia.
+  - **Conversa livre** sobre a viagem.
+- A app nunca tem a chave da API do Claude: chama uma função no Supabase (`supabase/functions/agent/index.ts`) que a guarda como segredo. As notas dos pontos não são enviadas.
+
+### Configurar o agente IA
+
+1. **API do Claude**: em [console.anthropic.com](https://console.anthropic.com) cria uma conta, carrega crédito e cria uma chave (*API Keys*). Convém definir um limite de gastos mensal (*Limits*).
+2. **Supabase**: em [supabase.com](https://supabase.com) cria um projeto gratuito.
+3. **Segredo**: no projeto, *Edge Functions → Secrets*, acrescenta `ANTHROPIC_API_KEY` com a chave do passo 1.
+4. **Função**: *Edge Functions → Deploy a new function → Via Editor*, dá-lhe o nome `agent`, apaga o código de exemplo, cola o conteúdo de `supabase/functions/agent/index.ts` e faz *Deploy*.
+5. **App**: em `.env.local` preenche `EXPO_PUBLIC_AGENT_URL` (o endereço que o Supabase mostra para a função, `https://<projeto>.supabase.co/functions/v1/agent`) e `EXPO_PUBLIC_SUPABASE_KEY` (*Settings → API Keys*, chave *publishable*). Depois `npx expo start --clear`.
+
+Depois do *Deploy*, abre a função (*Details*) e **desliga *Verify JWT***: a própria função verifica a chave *publishable* com o `withSupabase`.
+O modelo por omissão é `claude-sonnet-5-6`; para trocar, acrescenta o segredo `AGENT_MODEL`.
+
 ## Organização
 
 ```
@@ -86,11 +106,12 @@ src/
     repositories/         Acesso a dados: trips, pois, lodgings, settings
     types.ts              Interface `Db` (subconjunto do expo-sqlite, testável em Node)
   domain/                 Lógica pura sem React: tipos, categorias, unidades, datas, validação, filtros, geografia, roteiro
-  services/               Serviços externos: estilo do mapa, pesquisa de locais e rotas
+  services/               Serviços externos: estilo do mapa, pesquisa de locais, rotas e agente IA
   i18n/                   i18next + traduções (pt-PT é a referência; chaves tipadas)
   settings/               Contexto de definições (idioma, unidades)
   theme/                  Cores claras/escuras, espaçamentos
 tests/                    Testes com node:test e node:sqlite
+supabase/functions/agent/ Servidor do agente IA (Supabase Edge Function, Deno)
 ```
 
 Regras seguidas:
@@ -98,11 +119,12 @@ Regras seguidas:
 - Todo o texto visível vem das traduções; um teste garante que as três línguas têm as mesmas chaves.
 - Os repositórios recebem uma interface `Db`, por isso a mesma lógica SQL é testada em Node.
 
-## Preparação para a Fase 4 (agente IA)
+## Preparação para a Fase 5 (exploração em tempo real)
 
-- O roteiro é calculado por `planItinerary` a partir dos pontos: o agente só precisa de acrescentar, retirar ou fixar pontos e o roteiro atualiza-se sozinho.
-- As chaves (OpenRouteService e Claude) devem passar para um servidor intermédio; `services/routing.ts` é o único sítio que fala com o serviço de rotas.
-- Novas tabelas entram como novas entradas em `MIGRATIONS` (previstas para a Fase 5: `track_points`, `explored_streets`).
+- Registo do GPS em segundo plano: `expo-location` + `expo-task-manager`, com `isAndroidBackgroundLocationEnabled` no `app.json` (obriga a novo build).
+- Novas tabelas em `MIGRATIONS`: `track_points` (percurso) e `explored_streets`.
+- O raio para marcar pontos como visitados automaticamente já existe nas definições (`autoVisitRadiusM`).
+- A chave do OpenRouteService pode passar também para o servidor, ao lado da do Claude.
 
 ## Web
 

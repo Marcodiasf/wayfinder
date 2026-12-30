@@ -71,6 +71,12 @@ export default function TripDetailScreen() {
           headerRight: () => (
             <View style={{ flexDirection: 'row', gap: 4 }}>
               <IconButton
+                icon="sparkles-outline"
+                color={colors.primary}
+                label={t('agent.open')}
+                onPress={() => router.push({ pathname: '/trips/[tripId]/agent', params })}
+              />
+              <IconButton
                 icon="map-outline"
                 color={colors.primary}
                 label={t('map.open')}

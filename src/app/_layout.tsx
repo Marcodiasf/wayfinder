@@ -41,6 +41,7 @@ function AppStack() {
         <Stack.Screen name="trips/new" options={{ title: t('trips.new'), presentation: 'modal' }} />
         <Stack.Screen name="trips/[tripId]/index" options={{ title: '' }} />
         <Stack.Screen name="trips/[tripId]/map" options={{ title: t('map.title') }} />
+        <Stack.Screen name="trips/[tripId]/agent" options={{ title: t('agent.title'), presentation: 'modal' }} />
         <Stack.Screen name="trips/[tripId]/edit" options={{ title: t('trips.edit'), presentation: 'modal' }} />
         <Stack.Screen name="trips/[tripId]/pois/new" options={{ title: t('pois.new'), presentation: 'modal' }} />
         <Stack.Screen name="trips/[tripId]/pois/[poiId]" options={{ title: t('pois.edit'), presentation: 'modal' }} />
