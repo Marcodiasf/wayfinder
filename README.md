@@ -2,7 +2,7 @@
 
 App de viagens em React Native com Expo (SDK 58). Especificação completa em [`SPEC.md`](./SPEC.md).
 
-**Estado:** Fases 1 a 4 concluídas: viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3); agente IA (Fase 4). Só Android, por agora.
+**Estado:** Fases 1 a 4 concluídas e Fase 5 (versão simples): viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3); agente IA (Fase 4); ruas percorridas no mapa (Fase 5). Só Android, por agora.
 
 ## Arrancar
 
@@ -25,6 +25,12 @@ npx expo start
 ```
 
 Abre a app **Wayfinder** instalada no telemóvel (não o Expo Go) e lê o código QR, ou escolhe o servidor na lista. As alterações em código JavaScript aparecem logo, sem novo build. Só é preciso repetir o passo 1 quando se acrescenta ou atualiza um módulo nativo.
+
+### Versão independente (sem PC)
+
+Para usar a app na rua sem o `npx expo start`: `npx eas-cli@latest build --profile preview --platform android`.
+Instala-se ao lado da de desenvolvimento como **Wayfinder (beta)** (`app.config.js` muda o identificador). Tem os seus próprios dados.
+As chaves do `.env.local` não vão para o EAS: guardam-se uma vez com `eas env:create --environment preview ...` (ver a conversa da Fase 5 ou a documentação do EAS).
 
 ### Testes
 
@@ -91,6 +97,18 @@ O `.env.local` não vai para o Git. Atenção: a chave fica dentro da app; na Fa
 Depois do *Deploy*, abre a função (*Details*) e **desliga *Verify JWT***: a própria função verifica a chave *publishable* com o `withSupabase`.
 O modelo por omissão é `claude-sonnet-5-6`; para trocar, acrescenta o segredo `AGENT_MODEL`.
 
+## O que a Fase 5 faz (versão simples)
+
+- **Explorar** (botão verde no mapa da viagem): regista o percurso em segundo plano, com o ecrã desligado ou a app fechada. O Android mostra uma notificação permanente enquanto a exploração está ligada.
+- **Ruas exploradas**: no mapa, as ruas por onde passaste ficam pintadas a verde (traço largo e semitransparente que acompanha o zoom). Mostra também a distância explorada.
+- **Marcação automática**: os pontos por onde passas, dentro do raio escolhido nas definições, ficam marcados como visitados (pode desligar-se).
+- **Bateria**: só recebe posições quando há deslocação (10 m); leituras imprecisas (> 35 m) são ignoradas; troços com velocidade de carro ou saltos de GPS não contam.
+- **Privacidade**: aviso antes de pedir a localização "sempre"; os percursos ficam só no telemóvel; podem apagar-se por viagem (no mapa) ou todos (definições). Não são enviados ao assistente.
+
+Falta para a versão completa: encaixar o GPS nas ruas reais (map matching), percentagem da cidade explorada e cifrar os percursos na base local (previsto para a Fase 6, com o SQLCipher do expo-sqlite).
+
+Esta fase acrescentou módulos nativos (`expo-task-manager`, localização em segundo plano): **é preciso gerar e instalar uma nova development build**.
+
 ## Organização
 
 ```
@@ -109,6 +127,7 @@ src/
   services/               Serviços externos: estilo do mapa, pesquisa de locais, rotas e agente IA
   i18n/                   i18next + traduções (pt-PT é a referência; chaves tipadas)
   settings/               Contexto de definições (idioma, unidades)
+  tracking/               Tarefa de GPS em segundo plano e início/fim da exploração
   theme/                  Cores claras/escuras, espaçamentos
 tests/                    Testes com node:test e node:sqlite
 supabase/functions/agent/ Servidor do agente IA (Supabase Edge Function, Deno)
@@ -119,12 +138,10 @@ Regras seguidas:
 - Todo o texto visível vem das traduções; um teste garante que as três línguas têm as mesmas chaves.
 - Os repositórios recebem uma interface `Db`, por isso a mesma lógica SQL é testada em Node.
 
-## Preparação para a Fase 5 (exploração em tempo real)
+## Próximos passos
 
-- Registo do GPS em segundo plano: `expo-location` + `expo-task-manager`, com `isAndroidBackgroundLocationEnabled` no `app.json` (obriga a novo build).
-- Novas tabelas em `MIGRATIONS`: `track_points` (percurso) e `explored_streets`.
-- O raio para marcar pontos como visitados automaticamente já existe nas definições (`autoVisitRadiusM`).
-- A chave do OpenRouteService pode passar também para o servidor, ao lado da do Claude.
+- **Fase 5 completa**: map matching (por exemplo, Valhalla `trace_attributes`) para obter os identificadores das ruas, tabela `explored_streets` e percentagem explorada por cidade.
+- **Fase 6**: contas e sincronização (Supabase), cifrar a base local, modo offline, ícones e publicação. Na Google Play, a localização em segundo plano exige uma declaração e um vídeo a mostrar a funcionalidade.
 
 ## Web
 

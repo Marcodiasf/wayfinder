@@ -112,12 +112,13 @@ describe('base de dados', () => {
 
   it('lê e grava definições com valores por omissão', async () => {
     const settings = createSettingsRepo(db);
-    const fallback = { language: 'en' as const, units: 'metric' as const, autoVisitRadiusM: 50 };
+    const fallback = { language: 'en' as const, units: 'metric' as const, autoVisitRadiusM: 50, autoVisitEnabled: true };
     assert.deepEqual(await settings.load(fallback), fallback);
     await settings.save('language', 'pt-PT');
     await settings.save('units', 'imperial');
     await settings.save('language', 'es');
-    assert.deepEqual(await settings.load(fallback), { language: 'es', units: 'imperial', autoVisitRadiusM: 50 });
+    await settings.save('autoVisitEnabled', false);
+    assert.deepEqual(await settings.load(fallback), { language: 'es', units: 'imperial', autoVisitRadiusM: 50, autoVisitEnabled: false });
   });
 });
 

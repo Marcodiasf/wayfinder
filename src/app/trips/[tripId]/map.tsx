@@ -29,6 +29,7 @@ import { planItinerary, type TransportMode } from '@/domain/itinerary';
 import type { Coordinates, Lodging, Poi } from '@/domain/types';
 import { formatDistance, formatDuration } from '@/domain/units';
 import { useDayRoutes } from '@/hooks/useDayRoutes';
+import { useExploration } from '@/hooks/useExploration';
 import { useFocusData } from '@/hooks/useFocusData';
 import { mapStyleFor } from '@/services/mapStyle';
 import { useSettings } from '@/settings/SettingsProvider';
@@ -36,6 +37,9 @@ import { useTheme } from '@/theme';
 import { dayColor } from '@/theme/dayColors';
 
 type Selection = { kind: 'poi'; id: number } | { kind: 'lodging'; id: number } | null;
+
+/** Cor das ruas exploradas (distinta das cores dos dias). */
+const EXPLORED_COLOR = '#16A34A';
 
 const lngLat = (c: Coordinates): [number, number] => [c.longitude, c.latitude];
 
@@ -76,6 +80,7 @@ export default function TripMapScreen() {
     [data, pois, lodgings],
   );
   const routes = useDayRoutes(plan, modes, repos.itinerary);
+  const exploration = useExploration(id);
   const selectedDay = typeof filter.day === 'number' ? filter.day : null;
   const orderInDay = useMemo(() => {
     const m = new globalThis.Map<number, number>();
@@ -159,6 +164,37 @@ export default function TripMapScreen() {
       >
         <Camera ref={cameraRef} initialViewState={initialView} />
 
+        {/* Ruas exploradas: traço largo e semitransparente que "pinta" as zonas por onde já passaste. */}
+        {exploration.segments.length > 0 && (
+          <GeoJSONSource
+            id="explored"
+            data={{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: exploration.segments } }}
+          >
+            <Layer
+              type="line"
+              id="explored-glow"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': EXPLORED_COLOR,
+                'line-opacity': 0.28,
+                'line-blur': 4,
+                // Largura em píxeis que cresce com o zoom, para cobrir a largura da rua.
+                'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 4, 15, 16, 18, 60],
+              }}
+            />
+            <Layer
+              type="line"
+              id="explored-core"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': EXPLORED_COLOR,
+                'line-opacity': 0.7,
+                'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 18, 5],
+              }}
+            />
+          </GeoJSONSource>
+        )}
+
         {routeDays.map((d) => {
           const r = routes[d.day];
           // Sem rota real (estimativa), liga as paragens em linha reta, a tracejado.
@@ -202,7 +238,7 @@ export default function TripMapScreen() {
           </Marker>
         ))}
 
-        {showUser && <UserLocation accuracy heading />}
+        {(showUser || exploration.isActiveHere) && <UserLocation accuracy heading />}
       </Map>
 
       {/* Filtros (os mesmos da lista) */}
@@ -212,9 +248,39 @@ export default function TripMapScreen() {
 
       {/* Botões flutuantes */}
       <View style={[styles.fabs, { bottom: insets.bottom + (selection ? 190 : 90) }]}>
+        <Pressable
+          onPress={exploration.isActiveHere ? exploration.stop : exploration.start}
+          disabled={exploration.busy}
+          accessibilityRole="button"
+          accessibilityLabel={exploration.isActiveHere ? t('explore.stop') : t('explore.start')}
+          style={({ pressed }) => [
+            styles.exploreButton,
+            shadow,
+            {
+              backgroundColor: exploration.isActiveHere ? colors.danger : EXPLORED_COLOR,
+              opacity: exploration.busy ? 0.6 : pressed ? 0.85 : 1,
+            },
+          ]}
+        >
+          <Ionicons name={exploration.isActiveHere ? 'stop' : 'footsteps'} size={20} color="#fff" />
+          <Text style={styles.exploreText}>{exploration.isActiveHere ? t('explore.stop') : t('explore.start')}</Text>
+        </Pressable>
         <MapButton icon="locate" label={t('map.locateMe')} onPress={locateMe} />
         {bounds && <MapButton icon="scan-outline" label={t('map.fitAll')} onPress={fitAll} />}
       </View>
+
+      {(exploration.isActiveHere || exploration.distanceM > 0) && (
+        <View style={[styles.explorePill, shadow, { backgroundColor: colors.surface }]}>
+          {exploration.isActiveHere && <View style={[styles.recDot, { backgroundColor: colors.danger }]} />}
+          <Text style={{ color: colors.text, fontWeight: '600', fontSize: 13 }}>
+            {exploration.isActiveHere ? `${t('explore.recording')} · ` : ''}
+            {t('explore.explored', { distance: formatDistance(exploration.distanceM, settings.units, locale) })}
+          </Text>
+          {!exploration.isActiveHere && (
+            <IconButton icon="trash-outline" color={colors.textMuted} size={16} label={t('explore.clear')} onPress={exploration.clear} />
+          )}
+        </View>
+      )}
 
       {!bounds && (
         <View style={[styles.emptyCard, shadow, { backgroundColor: colors.surface }]}>
@@ -425,7 +491,30 @@ function CardAction({
 
 const styles = StyleSheet.create({
   filters: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, paddingTop: 10 },
-  fabs: { position: 'absolute', right: 12, gap: 10 },
+  fabs: { position: 'absolute', right: 12, gap: 10, alignItems: 'flex-end' },
+  exploreButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    height: 46,
+    borderRadius: 23,
+    alignSelf: 'flex-end',
+  },
+  exploreText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  explorePill: {
+    position: 'absolute',
+    top: 118,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 6,
+    minHeight: 34,
+    borderRadius: 999,
+  },
+  recDot: { width: 9, height: 9, borderRadius: 5 },
   mapButton: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
   emptyCard: { position: 'absolute', left: 16, right: 16, top: 160, borderRadius: 18 },
   daySummary: {

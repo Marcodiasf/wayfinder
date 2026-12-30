@@ -1,3 +1,6 @@
+// Define a tarefa de GPS em segundo plano logo no arranque (tem de existir antes de o sistema a chamar).
+import '@/tracking/backgroundTask';
+
 import { Stack } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';

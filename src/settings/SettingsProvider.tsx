@@ -16,6 +16,7 @@ interface SettingsContextValue {
   setLanguage(language: LanguageCode): void;
   setUnits(units: UnitSystem): void;
   setAutoVisitRadius(meters: number): void;
+  setAutoVisitEnabled(enabled: boolean): void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -26,6 +27,7 @@ function deviceDefaults(): UserSettings {
     language: languageFromDevice(locale?.languageCode),
     units: locale?.measurementSystem === 'us' ? 'imperial' : 'metric',
     autoVisitRadiusM: DEFAULT_AUTO_VISIT_RADIUS_M,
+    autoVisitEnabled: true,
   };
 }
 
@@ -67,6 +69,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setLanguage: (l) => update('language', l),
         setUnits: (u) => update('units', u),
         setAutoVisitRadius: (m) => update('autoVisitRadiusM', m),
+        setAutoVisitEnabled: (v) => update('autoVisitEnabled', v),
       },
     [settings, update],
   );

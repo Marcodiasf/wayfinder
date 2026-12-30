@@ -14,10 +14,12 @@ export function createSettingsRepo(db: Db) {
       const language = map.get('language');
       const units = map.get('units');
       const radius = Number(map.get('autoVisitRadiusM'));
+      const autoVisit = map.get('autoVisitEnabled');
       return {
         language: isLanguageCode(language) ? language : fallback.language,
         units: isUnitSystem(units) ? units : fallback.units,
         autoVisitRadiusM: Number.isFinite(radius) && radius > 0 ? radius : fallback.autoVisitRadiusM,
+        autoVisitEnabled: autoVisit === undefined ? fallback.autoVisitEnabled : autoVisit === 'true',
       };
     },
 

@@ -15,6 +15,7 @@ import { EMPTY_FILTER, filterPois, sortPois, type PoiFilter } from '@/domain/fil
 import { planItinerary, TRANSPORT_MODES, type PlannedDay, type TransportMode } from '@/domain/itinerary';
 import type { Lodging, Poi, Trip } from '@/domain/types';
 import { useDayRoutes, type DayRoute } from '@/hooks/useDayRoutes';
+import { useExploration } from '@/hooks/useExploration';
 import { useFocusData } from '@/hooks/useFocusData';
 import { formatDistance, formatDuration } from '@/domain/units';
 import { orsApiKey } from '@/services/routing';
@@ -38,6 +39,8 @@ export default function TripDetailScreen() {
     lodgings: await repos.lodgings.listByTrip(id),
   }));
 
+  const exploration = useExploration(id);
+
   if (!data) return null;
   const { trip, pois, lodgings } = data;
   if (!trip) return <EmptyState icon="alert-circle-outline" title={t('errors.notFound')} />;
@@ -50,7 +53,7 @@ export default function TripDetailScreen() {
 
   const header = (
     <View style={{ gap: 14, marginBottom: 12 }}>
-      <TripHero trip={trip} pois={pois} />
+      <TripHero trip={trip} pois={pois} exploredM={exploration.distanceM} exploring={exploration.isActiveHere} />
       <SegmentedControl<Tab>
         value={tab}
         onChange={setTab}
@@ -102,10 +105,10 @@ export default function TripDetailScreen() {
 
 /* ---------- Cabeçalho ---------- */
 
-function TripHero({ trip, pois }: { trip: Trip; pois: Poi[] }) {
+function TripHero({ trip, pois, exploredM, exploring }: { trip: Trip; pois: Poi[]; exploredM: number; exploring: boolean }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { locale } = useSettings();
+  const { settings, locale } = useSettings();
   const visited = pois.filter((p) => p.visited).length;
   const favorites = pois.filter((p) => p.favorite).length;
   const progress = pois.length ? visited / pois.length : 0;
@@ -125,6 +128,15 @@ function TripHero({ trip, pois }: { trip: Trip; pois: Poi[] }) {
         <Stat icon="location" value={pois.length} />
         <Stat icon="checkmark-circle" value={visited} />
         <Stat icon="star" value={favorites} />
+        {(exploredM > 0 || exploring) && (
+          <View style={styles.stat}>
+            <Ionicons name="footsteps" size={16} color="#fff" />
+            <Text style={styles.statValue}>
+              {formatDistance(exploredM, settings.units, locale)}
+              {exploring ? ` · ${t('explore.trackingBadge')}` : ''}
+            </Text>
+          </View>
+        )}
       </View>
       <View style={styles.heroTrack}>
         <View style={[styles.heroFill, { width: `${progress * 100}%` }]} />

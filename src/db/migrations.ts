@@ -7,8 +7,7 @@ import type { Db } from './types';
  * A distribuição e a ordem das paragens (Fase 3) são calculadas a partir dos pontos,
  * por isso não são guardadas: só o transporte escolhido à mão e a cache das rotas.
  *
- * Fases seguintes previstas:
- *  - Fase 5: tabelas `track_points` (percurso GPS) e `explored_streets`.
+ * Fase 5 (v3): `track_sessions` e `track_points`. Previsto: `explored_streets` (map matching).
  */
 export const MIGRATIONS: string[] = [
   // v1 – Fase 1: definições, viagens, alojamentos e pontos de interesse.
@@ -78,11 +77,36 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+
+  // v3 – Fase 5: percursos registados (sessões de exploração e pontos GPS).
+  `
+  CREATE TABLE track_sessions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    started_at TEXT    NOT NULL,
+    ended_at   TEXT
+  );
+
+  CREATE TABLE track_points (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER NOT NULL REFERENCES track_sessions(id) ON DELETE CASCADE,
+    trip_id     INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    latitude    REAL    NOT NULL,
+    longitude   REAL    NOT NULL,
+    accuracy    REAL,
+    recorded_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_track_points_trip ON track_points(trip_id, recorded_at);
+  CREATE INDEX idx_track_points_session ON track_points(session_id, recorded_at);
+  `,
 ];
 
 export async function migrate(db: Db): Promise<void> {
   // As chaves estrangeiras têm de ser ativadas em cada ligação.
   await db.execAsync('PRAGMA foreign_keys = ON;');
+  // A tarefa de GPS em segundo plano abre uma segunda ligação: WAL + espera evitam "database is locked".
+  await db.execAsync('PRAGMA journal_mode = WAL;');
+  await db.execAsync('PRAGMA busy_timeout = 5000;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
   let version = row?.user_version ?? 0;
 

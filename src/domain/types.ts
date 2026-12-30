@@ -70,6 +70,8 @@ export type LodgingInput = Pick<Lodging, 'name' | 'address' | 'coordinates' | 'f
 export interface UserSettings {
   language: LanguageCode;
   units: UnitSystem;
-  /** Raio (em metros) para marcar um ponto como visitado automaticamente (usado na Fase 5). */
+  /** Raio (em metros) para marcar um ponto como visitado automaticamente. */
   autoVisitRadiusM: number;
+  /** Durante a exploração, marcar como visitados os pontos por onde se passa. */
+  autoVisitEnabled: boolean;
 }

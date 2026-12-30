@@ -1,8 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { FormField, SegmentedControl, Stepper } from '@/components/ui';
+import { Button, FormField, SegmentedControl, Stepper, ToggleRow } from '@/components/ui';
+import { useRepos } from '@/db/useRepos';
+import { confirmDestructive } from '@/utils/confirm';
 import { formatDistance, shortDistanceValue } from '@/domain/units';
 import { LANGUAGE_NAMES, LANGUAGES } from '@/i18n/languages';
 import { useSettings } from '@/settings/SettingsProvider';
@@ -13,7 +15,20 @@ const RADIUS_STEPS_M = [20, 30, 50, 75, 100, 150, 200];
 export default function SettingsScreen() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { settings, locale, setLanguage, setUnits, setAutoVisitRadius } = useSettings();
+  const { settings, locale, setLanguage, setUnits, setAutoVisitRadius, setAutoVisitEnabled } = useSettings();
+  const repos = useRepos();
+
+  const deleteAllTracks = async () => {
+    const ok = await confirmDestructive({
+      title: t('settings.deleteTracksTitle'),
+      message: t('settings.deleteTracksBody'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+    });
+    if (!ok) return;
+    await repos.tracks.deleteAll();
+    Alert.alert(t('settings.deleteTracks'), t('settings.tracksDeleted'));
+  };
 
   const radiusIndex = Math.max(0, RADIUS_STEPS_M.indexOf(settings.autoVisitRadiusM));
   const radius = shortDistanceValue(settings.autoVisitRadiusM, settings.units);
@@ -54,6 +69,15 @@ export default function SettingsScreen() {
         />
       </FormField>
 
+      <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+        <ToggleRow
+          label={t('settings.autoVisitToggle')}
+          icon={settings.autoVisitEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+          activeColor={colors.success}
+          value={settings.autoVisitEnabled}
+          onChange={setAutoVisitEnabled}
+        />
+      </View>
       <FormField label={t('settings.autoVisit')} hint={t('settings.autoVisitHint')}>
         <Stepper
           value={radiusIndex}
@@ -63,6 +87,8 @@ export default function SettingsScreen() {
           format={() => `${new Intl.NumberFormat(locale).format(radius.value)} ${radius.unit}`}
         />
       </FormField>
+
+      <Button label={t('settings.deleteTracks')} variant="danger" icon="trash-outline" onPress={deleteAllTracks} style={{ marginBottom: 16 }} />
 
       <View style={styles.about}>
         <Ionicons name="phone-portrait-outline" size={16} color={colors.textMuted} />
