@@ -13,7 +13,7 @@ import * as Location from 'expo-location';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/CategoryIcon';
@@ -40,6 +40,15 @@ type Selection = { kind: 'poi'; id: number } | { kind: 'lodging'; id: number } |
 
 /** Cor das ruas exploradas (distinta das cores dos dias). */
 const EXPLORED_COLOR = '#16A34A';
+
+/** Contorno da zona da viagem (onde se calcula a percentagem explorada). */
+function areaOutline([w, s, e, n]: [number, number, number, number]) {
+  return {
+    type: 'Feature' as const,
+    properties: {},
+    geometry: { type: 'LineString' as const, coordinates: [[w, s], [e, s], [e, n], [w, n], [w, s]] },
+  };
+}
 
 const lngLat = (c: Coordinates): [number, number] => [c.longitude, c.latitude];
 
@@ -80,7 +89,13 @@ export default function TripMapScreen() {
     [data, pois, lodgings],
   );
   const routes = useDayRoutes(plan, modes, repos.itinerary);
-  const exploration = useExploration(id);
+  const areaPoints = useMemo(
+    () => [...pois, ...lodgings].flatMap((x) => (x.coordinates ? [x.coordinates] : [])),
+    [pois, lodgings],
+  );
+  const exploration = useExploration(id, areaPoints);
+  // Com as ruas da zona carregadas, o sombreado segue as ruas reais; senão, o traço do GPS.
+  const shadedLines = exploration.stats ? exploration.exploredLines : exploration.segments;
   const selectedDay = typeof filter.day === 'number' ? filter.day : null;
   const orderInDay = useMemo(() => {
     const m = new globalThis.Map<number, number>();
@@ -165,10 +180,20 @@ export default function TripMapScreen() {
         <Camera ref={cameraRef} initialViewState={initialView} />
 
         {/* Ruas exploradas: traço largo e semitransparente que "pinta" as zonas por onde já passaste. */}
-        {exploration.segments.length > 0 && (
+        {exploration.area && (exploration.isActiveHere || exploration.distanceM > 0) && (
+          <GeoJSONSource id="explore-area" data={areaOutline(exploration.area)}>
+            <Layer
+              type="line"
+              id="explore-area-line"
+              paint={{ 'line-color': EXPLORED_COLOR, 'line-width': 2, 'line-opacity': 0.6, 'line-dasharray': [2, 2] }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {shadedLines.length > 0 && (
           <GeoJSONSource
             id="explored"
-            data={{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: exploration.segments } }}
+            data={{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: shadedLines } }}
           >
             <Layer
               type="line"
@@ -274,8 +299,17 @@ export default function TripMapScreen() {
           {exploration.isActiveHere && <View style={[styles.recDot, { backgroundColor: colors.danger }]} />}
           <Text style={{ color: colors.text, fontWeight: '600', fontSize: 13 }}>
             {exploration.isActiveHere ? `${t('explore.recording')} · ` : ''}
-            {t('explore.explored', { distance: formatDistance(exploration.distanceM, settings.units, locale) })}
+            {exploration.stats
+              ? `${t('explore.percent', { percent: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(exploration.stats.percent) })} · `
+              : ''}
+            {t('explore.explored', {
+              distance: formatDistance(exploration.stats ? exploration.stats.exploredM : exploration.distanceM, settings.units, locale),
+            })}
           </Text>
+          {exploration.areaStatus === 'loading' && <ActivityIndicator size="small" color={EXPLORED_COLOR} />}
+          {exploration.areaStatus === 'error' && (
+            <IconButton icon="refresh" color={colors.warning} size={16} label={t('explore.retryStreets')} onPress={exploration.reloadArea} />
+          )}
           {!exploration.isActiveHere && (
             <IconButton icon="trash-outline" color={colors.textMuted} size={16} label={t('explore.clear')} onPress={exploration.clear} />
           )}

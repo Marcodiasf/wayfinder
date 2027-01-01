@@ -209,6 +209,8 @@ const ptPT = {
     clear: 'Apagar percursos',
     clearTitle: 'Apagar os percursos desta viagem?',
     clearBody: 'As ruas exploradas desta viagem deixam de aparecer no mapa. Não é possível desfazer.',
+    percent: '{{percent}}% da zona',
+    retryStreets: 'Voltar a carregar as ruas da zona',
     trackingBadge: 'A explorar',
   },
   settings: {

@@ -27,6 +27,7 @@ export default function SettingsScreen() {
     });
     if (!ok) return;
     await repos.tracks.deleteAll();
+    await repos.streets.clearExplored(null);
     Alert.alert(t('settings.deleteTracks'), t('settings.tracksDeleted'));
   };
 

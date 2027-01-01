@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { createItineraryRepo } from './repositories/itinerary';
 import { createLodgingsRepo } from './repositories/lodgings';
 import { createPoisRepo } from './repositories/pois';
+import { createStreetsRepo } from './repositories/streets';
 import { createTracksRepo } from './repositories/tracks';
 import { createTripsRepo } from './repositories/trips';
 
@@ -17,6 +18,7 @@ export function useRepos() {
       lodgings: createLodgingsRepo(db),
       itinerary: createItineraryRepo(db),
       tracks: createTracksRepo(db),
+      streets: createStreetsRepo(db),
     }),
     [db],
   );

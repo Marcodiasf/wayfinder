@@ -210,6 +210,8 @@ const en: TranslationShape = {
     clear: 'Delete routes',
     clearTitle: 'Delete this trip’s routes?',
     clearBody: 'The explored streets of this trip will no longer show on the map. This cannot be undone.',
+    percent: '{{percent}}% of the area',
+    retryStreets: 'Reload the area’s streets',
     trackingBadge: 'Exploring',
   },
   settings: {

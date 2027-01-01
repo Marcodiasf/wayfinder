@@ -39,7 +39,11 @@ export default function TripDetailScreen() {
     lodgings: await repos.lodgings.listByTrip(id),
   }));
 
-  const exploration = useExploration(id);
+  const areaPoints = useMemo(
+    () => (data ? [...data.pois, ...data.lodgings].flatMap((x) => (x.coordinates ? [x.coordinates] : [])) : []),
+    [data],
+  );
+  const exploration = useExploration(id, areaPoints);
 
   if (!data) return null;
   const { trip, pois, lodgings } = data;
@@ -53,7 +57,13 @@ export default function TripDetailScreen() {
 
   const header = (
     <View style={{ gap: 14, marginBottom: 12 }}>
-      <TripHero trip={trip} pois={pois} exploredM={exploration.distanceM} exploring={exploration.isActiveHere} />
+      <TripHero
+        trip={trip}
+        pois={pois}
+        exploredM={exploration.stats ? exploration.stats.exploredM : exploration.distanceM}
+        exploredPercent={exploration.stats?.percent ?? null}
+        exploring={exploration.isActiveHere}
+      />
       <SegmentedControl<Tab>
         value={tab}
         onChange={setTab}
@@ -105,7 +115,19 @@ export default function TripDetailScreen() {
 
 /* ---------- Cabeçalho ---------- */
 
-function TripHero({ trip, pois, exploredM, exploring }: { trip: Trip; pois: Poi[]; exploredM: number; exploring: boolean }) {
+function TripHero({
+  trip,
+  pois,
+  exploredM,
+  exploredPercent,
+  exploring,
+}: {
+  trip: Trip;
+  pois: Poi[];
+  exploredM: number;
+  exploredPercent: number | null;
+  exploring: boolean;
+}) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const { settings, locale } = useSettings();
@@ -132,6 +154,9 @@ function TripHero({ trip, pois, exploredM, exploring }: { trip: Trip; pois: Poi[
           <View style={styles.stat}>
             <Ionicons name="footsteps" size={16} color="#fff" />
             <Text style={styles.statValue}>
+              {exploredPercent !== null
+                ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(exploredPercent)}% · `
+                : ''}
               {formatDistance(exploredM, settings.units, locale)}
               {exploring ? ` · ${t('explore.trackingBadge')}` : ''}
             </Text>

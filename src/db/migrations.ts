@@ -7,7 +7,7 @@ import type { Db } from './types';
  * A distribuição e a ordem das paragens (Fase 3) são calculadas a partir dos pontos,
  * por isso não são guardadas: só o transporte escolhido à mão e a cache das rotas.
  *
- * Fase 5 (v3): `track_sessions` e `track_points`. Previsto: `explored_streets` (map matching).
+ * Fase 5 (v3): `track_sessions` e `track_points`. Fase 5 completa (v4): `street_areas` e `explored_streets`.
  */
 export const MIGRATIONS: string[] = [
   // v1 – Fase 1: definições, viagens, alojamentos e pontos de interesse.
@@ -98,6 +98,27 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_track_points_trip ON track_points(trip_id, recorded_at);
   CREATE INDEX idx_track_points_session ON track_points(session_id, recorded_at);
+  `,
+
+  // v4 – Fase 5 completa: ruas reais da zona da viagem (OpenStreetMap) e ruas exploradas.
+  `
+  CREATE TABLE street_areas (
+    trip_id    INTEGER PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+    west       REAL NOT NULL,
+    south      REAL NOT NULL,
+    east       REAL NOT NULL,
+    north      REAL NOT NULL,
+    streets    TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+  );
+
+  CREATE TABLE explored_streets (
+    trip_id    INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    way_id     INTEGER NOT NULL,
+    name       TEXT,
+    first_seen TEXT NOT NULL,
+    PRIMARY KEY (trip_id, way_id)
+  );
   `,
 ];
 

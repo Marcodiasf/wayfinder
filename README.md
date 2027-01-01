@@ -2,7 +2,7 @@
 
 App de viagens em React Native com Expo (SDK 58). Especificação completa em [`SPEC.md`](./SPEC.md).
 
-**Estado:** Fases 1 a 4 concluídas e Fase 5 (versão simples): viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3); agente IA (Fase 4); ruas percorridas no mapa (Fase 5). Só Android, por agora.
+**Estado:** Fases 1 a 4 concluídas e Fase 5: viagens, pontos, alojamentos, idiomas e unidades (Fase 1); mapa interativo e pesquisa de locais (Fase 2); roteiro automático e rotas por dia (Fase 3); agente IA (Fase 4); ruas percorridas e percentagem explorada (Fase 5). Só Android, por agora.
 
 ## Arrancar
 
@@ -105,7 +105,13 @@ O modelo por omissão é `claude-sonnet-5-6`; para trocar, acrescenta o segredo 
 - **Bateria**: só recebe posições quando há deslocação (10 m); leituras imprecisas (> 35 m) são ignoradas; troços com velocidade de carro ou saltos de GPS não contam.
 - **Privacidade**: aviso antes de pedir a localização "sempre"; os percursos ficam só no telemóvel; podem apagar-se por viagem (no mapa) ou todos (definições). Não são enviados ao assistente.
 
-Falta para a versão completa: encaixar o GPS nas ruas reais (map matching), percentagem da cidade explorada e cifrar os percursos na base local (previsto para a Fase 6, com o SQLCipher do expo-sqlite).
+**Ruas reais e percentagem (Fase 5 completa):**
+- A app descarrega uma vez as ruas da **zona da viagem** (caixa à volta dos pontos, alojamentos e percurso, com margem de 400 m e no máximo 3,5 km de lado) a partir do OpenStreetMap ([Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API)), e guarda-as no telemóvel durante 60 dias. Um pedido por zona, dentro das regras de uso.
+- Cada rua é dividida em troços de ~25 m; um troço fica explorado quando o percurso passou a menos de 20 m. O sombreado passa a seguir a **rua verdadeira** e o mapa mostra a **percentagem das ruas da zona** já percorridas (contorno tracejado = zona).
+- As ruas exploradas ficam registadas em `explored_streets` (identificador OSM, nome, data da primeira passagem).
+- Contam as vias que se percorrem a pé (ruas, praças, caminhos, escadas); autoestradas, acessos privados e passeios desenhados à parte ficam de fora.
+
+Ainda por fazer: cifrar os percursos na base local (previsto para a Fase 6, com o SQLCipher do expo-sqlite).
 
 Esta fase acrescentou módulos nativos (`expo-task-manager`, localização em segundo plano): **é preciso gerar e instalar uma nova development build**.
 
@@ -140,7 +146,7 @@ Regras seguidas:
 
 ## Próximos passos
 
-- **Fase 5 completa**: map matching (por exemplo, Valhalla `trace_attributes`) para obter os identificadores das ruas, tabela `explored_streets` e percentagem explorada por cidade.
+- **Atualizações sem reinstalar**: acrescentar `expo-updates` (EAS Update) para enviar alterações de código para a versão beta sem novo build.
 - **Fase 6**: contas e sincronização (Supabase), cifrar a base local, modo offline, ícones e publicação. Na Google Play, a localização em segundo plano exige uma declaração e um vídeo a mostrar a funcionalidade.
 
 ## Web

@@ -210,6 +210,8 @@ const es: TranslationShape = {
     clear: 'Borrar recorridos',
     clearTitle: '¿Borrar los recorridos de este viaje?',
     clearBody: 'Las calles exploradas de este viaje dejarán de aparecer en el mapa. No se puede deshacer.',
+    percent: '{{percent}}% de la zona',
+    retryStreets: 'Volver a cargar las calles de la zona',
     trackingBadge: 'Explorando',
   },
   settings: {
