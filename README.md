@@ -115,15 +115,25 @@ Ainda por fazer: cifrar os percursos na base local (previsto para a Fase 6, com 
 
 Esta fase acrescentou módulos nativos (`expo-task-manager`, localização em segundo plano): **é preciso gerar e instalar uma nova development build**.
 
+## Novo visual (simples e moderno)
+
+- **Separadores**: Viagens, Conquistas e Perfil (definições). Tema automático claro/escuro; títulos e números em Space Grotesk.
+- **Ecrã inicial**: cartão em destaque com a viagem a decorrer (ou a próxima), o plano de hoje, a próxima paragem e o anel de progresso; as outras viagens numa lista compacta.
+- **Viagem = mapa**: o mapa ocupa o ecrã inteiro. Em baixo há um painel que se arrasta: dias ("Todos", "Dia 2 · hoje"…), resumo do dia (distância, tempo, transporte, próxima paragem), botão **Explorar** e, aberto, as listas de Pontos, Dias e Estadias. Escolher um dia filtra o mapa e mostra a rota numerada.
+- **Gestos**: num ponto, deslizar para a direita marca-o como visitado; para a esquerda escolhe o dia. Aparece um aviso com **Anular** e quanto falta para a medalha «Colecionador». Vibração ligeira nos toques.
+- **Conquistas**: nível de explorador pelos km explorados, estatísticas (km, ruas, pontos visitados, dias seguidos), 9 medalhas com progresso e a percentagem explorada de cada viagem. Tudo calculado no telemóvel (`domain/achievements.ts`).
+- **Atualizações sem reinstalar** (`expo-updates`): depois de instalada uma build com este módulo, as alterações só de código chegam à versão beta com `npx eas-cli@latest update --channel preview --environment preview --message "..."`.
+
+Módulos nativos novos (reanimated, gesture-handler, svg, haptics, expo-updates): **é preciso gerar e instalar novas builds** (development e preview).
+
 ## Organização
 
 ```
 src/
   app/                    Ecrãs (Expo Router, um ficheiro por rota)
-    index.tsx             Lista de viagens
-    settings.tsx          Definições
+    (tabs)/               Separadores: index (viagens), achievements (conquistas), settings (perfil)
     trips/new.tsx
-    trips/[tripId]/       Detalhe (Pontos/Alojamentos/Dias), mapa (map.tsx), edição, pontos e alojamentos
+    trips/[tripId]/       Viagem (mapa + painel), agente, edição, pontos e alojamentos
   components/             Componentes de interface (ui/, forms/, trip/, CategoryIcon, PoiRow…)
   db/
     migrations.ts         Esquema versionado (PRAGMA user_version)
@@ -146,7 +156,6 @@ Regras seguidas:
 
 ## Próximos passos
 
-- **Atualizações sem reinstalar**: acrescentar `expo-updates` (EAS Update) para enviar alterações de código para a versão beta sem novo build.
 - **Fase 6**: contas e sincronização (Supabase), cifrar a base local, modo offline, ícones e publicação. Na Google Play, a localização em segundo plano exige uma declaração e um vídeo a mostrar a funcionalidade.
 
 ## Web

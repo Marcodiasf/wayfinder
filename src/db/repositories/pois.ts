@@ -117,6 +117,17 @@ export function createPoisRepo(db: Db, now: () => string = () => new Date().toIS
       );
     },
 
+    /** Fixa o ponto a um dia do roteiro (null deixa a app decidir). */
+    async setPinnedDay(id: number, day: number | null): Promise<void> {
+      await db.runAsync('UPDATE pois SET pinned_day = ?, updated_at = ? WHERE id = ?', [day, now(), id]);
+    },
+
+    /** Total de pontos visitados em todas as viagens (para as medalhas). */
+    async countVisited(): Promise<number> {
+      const row = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM pois WHERE visited = 1', []);
+      return row?.n ?? 0;
+    },
+
     async remove(id: number): Promise<void> {
       await db.runAsync('DELETE FROM pois WHERE id = ?', [id]);
     },

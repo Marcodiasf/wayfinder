@@ -13,8 +13,16 @@ export function PoiRow({
   onPress,
   onToggleFavorite,
   onToggleVisited,
+  background,
+  order,
+  orderColor,
 }: {
   poi: Poi;
+  /** Cor de fundo (por omissão a das superfícies). */
+  background?: string;
+  /** Número da paragem no dia, se a lista estiver por dias. */
+  order?: number;
+  orderColor?: string;
   onPress: () => void;
   onToggleFavorite: () => void;
   onToggleVisited: () => void;
@@ -29,12 +37,17 @@ export function PoiRow({
       style={({ pressed }) => [
         styles.row,
         {
-          backgroundColor: colors.surface,
+          backgroundColor: background ?? colors.surface,
           borderLeftColor: cat.color,
           opacity: pressed ? 0.85 : 1,
         },
       ]}
     >
+      {order !== undefined && (
+        <View style={[styles.order, { borderColor: orderColor ?? colors.primary }]}>
+          <Text style={{ color: orderColor ?? colors.primary, fontWeight: '800', fontSize: 12 }}>{order}</Text>
+        </View>
+      )}
       <CategoryIcon category={poi.category} visited={poi.visited} />
       <View style={styles.body}>
         <Text
@@ -100,4 +113,5 @@ const styles = StyleSheet.create({
   dayTag: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   dayTagText: { fontSize: 12, fontWeight: '500' },
   address: { fontSize: 13 },
+  order: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginRight: -4 },
 });

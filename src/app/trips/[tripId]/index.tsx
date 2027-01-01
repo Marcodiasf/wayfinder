@@ -1,558 +1,757 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  Camera,
+  GeoJSONSource,
+  Layer,
+  Map,
+  Marker,
+  UserLocation,
+  type CameraRef,
+  type InitialViewState,
+} from '@maplibre/maplibre-react-native';
+import * as Location from 'expo-location';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeInUp } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CategoryIcon } from '@/components/CategoryIcon';
-import { PoiRow } from '@/components/PoiRow';
-import { PoiFilterBar } from '@/components/trip/PoiFilterBar';
-import { Banner, Chip, EmptyState, Fab, IconButton, SegmentedControl, shadow, type IconName } from '@/components/ui';
-import { daysWithoutLodging, overlappingDays } from '@/db/repositories/lodgings';
+import { PressableScale } from '@/components/PressableScale';
+import { ProgressRing } from '@/components/ProgressRing';
+import { Toast, useToast } from '@/components/Toast';
+import { LodgingMarkerView, PoiMarkerView } from '@/components/map/Markers';
+import { BottomSheet, type BottomSheetHandle } from '@/components/trip/BottomSheet';
+import { DaysSection, MODE_ICONS } from '@/components/trip/DaysSection';
+import { LodgingsSection, PoisSection, type PoiActions } from '@/components/trip/ListSections';
+import { LodgingCard, PoiCard } from '@/components/trip/MapCards';
+import { EmptyState, IconButton, SegmentedControl, shadow, type IconName } from '@/components/ui';
 import { useRepos } from '@/db/useRepos';
-import { dateForDay, endDate, formatDate } from '@/domain/dates';
-import { EMPTY_FILTER, filterPois, sortPois, type PoiFilter } from '@/domain/filters';
-import { planItinerary, TRANSPORT_MODES, type PlannedDay, type TransportMode } from '@/domain/itinerary';
-import type { Lodging, Poi, Trip } from '@/domain/types';
-import { useDayRoutes, type DayRoute } from '@/hooks/useDayRoutes';
+import { COLLECTOR_TARGET } from '@/domain/achievements';
+import { dateForDay, endDate, formatDate, todayIso } from '@/domain/dates';
+import { boundsOf } from '@/domain/geo';
+import { planItinerary, type TransportMode } from '@/domain/itinerary';
+import { tripStatus } from '@/domain/tripStatus';
+import type { Coordinates, Poi } from '@/domain/types';
+import { formatDistance, formatDuration } from '@/domain/units';
+import { useDayRoutes } from '@/hooks/useDayRoutes';
 import { useExploration } from '@/hooks/useExploration';
 import { useFocusData } from '@/hooks/useFocusData';
-import { formatDistance, formatDuration } from '@/domain/units';
-import { orsApiKey } from '@/services/routing';
+import { mapStyleFor } from '@/services/mapStyle';
 import { useSettings } from '@/settings/SettingsProvider';
 import { useTheme } from '@/theme';
 import { dayColor } from '@/theme/dayColors';
+import { haptics } from '@/utils/haptics';
 
-/** Separadores do detalhe da viagem. O mapa abre num ecrã próprio, em ecrã inteiro. */
-type Tab = 'pois' | 'lodgings' | 'days';
+type Selection = { kind: 'poi'; id: number } | { kind: 'lodging'; id: number } | null;
+type Tab = 'pois' | 'days' | 'lodgings';
 
-export default function TripDetailScreen() {
+/** Contorno da zona da viagem (onde se calcula a percentagem explorada). */
+function areaOutline([w, s, e, n]: [number, number, number, number]) {
+  return {
+    type: 'Feature' as const,
+    properties: {},
+    geometry: { type: 'LineString' as const, coordinates: [[w, s], [e, s], [e, n], [w, n], [w, s]] },
+  };
+}
+
+const lngLat = (c: Coordinates): [number, number] => [c.longitude, c.latitude];
+/** Espaço a deixar livre no mapa: barra de topo e painel recolhido. */
+const MAP_PADDING = { top: 150, right: 50, bottom: 300, left: 50 };
+
+/**
+ * Ecrã da viagem: o mapa ocupa o ecrã inteiro e tudo o resto vive num painel
+ * que desliza de baixo (dias, resumo, explorar, pontos, roteiro e estadias).
+ */
+export default function TripScreen() {
   const { t } = useTranslation();
-  const { colors } = useTheme();
-  const { tripId } = useLocalSearchParams<{ tripId: string }>();
-  const id = Number(tripId);
+  const { colors, dark, fonts } = useTheme();
+  const { settings, locale } = useSettings();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ tripId: string; day?: string }>();
+  const id = Number(params.tripId);
   const repos = useRepos();
+  const cameraRef = useRef<CameraRef>(null);
+  const sheetRef = useRef<BottomSheetHandle>(null);
+  const { toast, show: showToast, hide: hideToast } = useToast();
+
+  const [selectedDay, setSelectedDay] = useState<number | null | undefined>(params.day ? Number(params.day) : undefined);
   const [tab, setTab] = useState<Tab>('pois');
+  const [modes, setModes] = useState<Record<number, TransportMode>>({});
+  const [selection, setSelection] = useState<Selection>(null);
+  const [showUser, setShowUser] = useState(false);
+  const [pinning, setPinning] = useState<Poi | null>(null);
+
   const { data, reload } = useFocusData(async () => ({
     trip: await repos.trips.get(id),
     pois: await repos.pois.listByTrip(id),
     lodgings: await repos.lodgings.listByTrip(id),
   }));
 
+  useEffect(() => {
+    void repos.itinerary.getModes(id).then(setModes);
+  }, [repos, id]);
+
+  const trip = data?.trip ?? null;
+  const pois = useMemo(() => data?.pois ?? [], [data]);
+  const lodgings = useMemo(() => data?.lodgings ?? [], [data]);
+  const located = useMemo(() => pois.filter((p) => p.coordinates), [pois]);
+  const locatedLodgings = useMemo(() => lodgings.filter((l) => l.coordinates), [lodgings]);
+
+  const status = trip ? tripStatus(trip, todayIso()) : null;
+  const todayDay = status?.kind === 'ongoing' ? status.day : null;
+  // Por omissão: o dia de hoje se a viagem está a decorrer; senão, todos.
+  const day = selectedDay === undefined ? todayDay : selectedDay;
+
+  const plan = useMemo(() => (trip ? planItinerary({ days: trip.days, pois, lodgings }) : undefined), [trip, pois, lodgings]);
+  const routes = useDayRoutes(plan, modes, repos.itinerary);
   const areaPoints = useMemo(
-    () => (data ? [...data.pois, ...data.lodgings].flatMap((x) => (x.coordinates ? [x.coordinates] : [])) : []),
-    [data],
+    () => [...pois, ...lodgings].flatMap((x) => (x.coordinates ? [x.coordinates] : [])),
+    [pois, lodgings],
   );
   const exploration = useExploration(id, areaPoints);
+  const shadedLines = exploration.stats ? exploration.exploredLines : exploration.segments;
 
-  if (!data) return null;
-  const { trip, pois, lodgings } = data;
-  if (!trip) return <EmptyState icon="alert-circle-outline" title={t('errors.notFound')} />;
+  const planned = day !== null && plan ? plan.days[day - 1] : undefined;
+  const orderInDay = useMemo(() => {
+    const m = new globalThis.Map<number, number>();
+    planned?.stops.forEach((p, i) => m.set(p.id, i + 1));
+    return m;
+  }, [planned]);
+  const visible = day === null ? located : located.filter((p) => orderInDay.has(p.id));
+  const routeDays = plan ? plan.days.filter((d) => day === null || d.day === day) : [];
 
-  const params = { tripId: String(id) };
-  const fab =
-    tab === 'lodgings'
-      ? { label: t('lodgings.new'), onPress: () => router.push({ pathname: '/trips/[tripId]/lodgings/new', params }) }
-      : { label: t('pois.new'), onPress: () => router.push({ pathname: '/trips/[tripId]/pois/new', params }) };
+  const bounds = boundsOf([...located, ...locatedLodgings].map((x) => x.coordinates!));
+  const initialView = useMemo<InitialViewState | undefined>(() => {
+    if (!bounds) return undefined;
+    const single = bounds[0] === bounds[2] && bounds[1] === bounds[3];
+    return single ? { center: [bounds[0], bounds[1]], zoom: 14 } : { bounds, padding: MAP_PADDING };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data !== undefined]);
 
-  const header = (
-    <View style={{ gap: 14, marginBottom: 12 }}>
-      <TripHero
-        trip={trip}
-        pois={pois}
-        exploredM={exploration.stats ? exploration.stats.exploredM : exploration.distanceM}
-        exploredPercent={exploration.stats?.percent ?? null}
-        exploring={exploration.isActiveHere}
-      />
-      <SegmentedControl<Tab>
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'pois', label: t('tripTabs.pois'), icon: 'location' },
-          { value: 'lodgings', label: t('tripTabs.lodgings'), icon: 'bed' },
-          { value: 'days', label: t('tripTabs.days'), icon: 'calendar' },
-        ]}
-      />
-    </View>
-  );
+  if (!data) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (!trip || !plan) return <EmptyState icon="alert-circle-outline" title={t('errors.notFound')} />;
 
-  return (
-    <View style={{ flex: 1 }}>
-      <Stack.Screen
-        options={{
-          title: trip.name,
-          headerRight: () => (
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-              <IconButton
-                icon="sparkles-outline"
-                color={colors.primary}
-                label={t('agent.open')}
-                onPress={() => router.push({ pathname: '/trips/[tripId]/agent', params })}
-              />
-              <IconButton
-                icon="map-outline"
-                color={colors.primary}
-                label={t('map.open')}
-                onPress={() => router.push({ pathname: '/trips/[tripId]/map', params })}
-              />
-              <IconButton
-                icon="create-outline"
-                color={colors.primary}
-                label={t('trips.edit')}
-                onPress={() => router.push({ pathname: '/trips/[tripId]/edit', params })}
-              />
-            </View>
-          ),
-        }}
-      />
-      {tab === 'pois' && <PoisTab header={header} trip={trip} pois={pois} reload={reload} />}
-      {tab === 'lodgings' && <LodgingsTab header={header} trip={trip} lodgings={lodgings} />}
-      {tab === 'days' && <DaysTab header={header} trip={trip} pois={pois} lodgings={lodgings} />}
-      {tab !== 'days' && <Fab label={fab.label} onPress={fab.onPress} />}
-    </View>
-  );
-}
+  const tripParams = { tripId: String(id) };
 
-/* ---------- Cabeçalho ---------- */
+  const fitTo = (coords: Coordinates[]) => {
+    const b = boundsOf(coords);
+    if (!b) return;
+    if (b[0] === b[2] && b[1] === b[3]) cameraRef.current?.flyTo({ center: [b[0], b[1]], zoom: 15, duration: 700 });
+    else cameraRef.current?.fitBounds(b, { padding: MAP_PADDING, duration: 700 });
+  };
 
-function TripHero({
-  trip,
-  pois,
-  exploredM,
-  exploredPercent,
-  exploring,
-}: {
-  trip: Trip;
-  pois: Poi[];
-  exploredM: number;
-  exploredPercent: number | null;
-  exploring: boolean;
-}) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const { settings, locale } = useSettings();
-  const visited = pois.filter((p) => p.visited).length;
-  const favorites = pois.filter((p) => p.favorite).length;
-  const progress = pois.length ? visited / pois.length : 0;
+  const chooseDay = (d: number | null) => {
+    haptics.select();
+    setSelectedDay(d);
+    setSelection(null);
+    const pd = d !== null ? plan.days[d - 1] : undefined;
+    if (pd && pd.waypoints.length) fitTo(pd.waypoints);
+    else if (bounds) fitTo([...located, ...locatedLodgings].map((x) => x.coordinates!));
+  };
 
-  return (
-    <View style={[styles.hero, { backgroundColor: colors.primary }]}>
-      <Text style={styles.heroRoute}>
-        {trip.origin} → {trip.destination}
-      </Text>
-      <Text style={styles.heroMeta}>
-        {t('common.days', { count: trip.days })}
-        {trip.startDate
-          ? ` · ${formatDate(trip.startDate, locale)} – ${formatDate(endDate(trip.startDate, trip.days), locale, { year: 'numeric' })}`
-          : ''}
-      </Text>
-      <View style={styles.heroStats}>
-        <Stat icon="location" value={pois.length} />
-        <Stat icon="checkmark-circle" value={visited} />
-        <Stat icon="star" value={favorites} />
-        {(exploredM > 0 || exploring) && (
-          <View style={styles.stat}>
-            <Ionicons name="footsteps" size={16} color="#fff" />
-            <Text style={styles.statValue}>
-              {exploredPercent !== null
-                ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(exploredPercent)}% · `
-                : ''}
-              {formatDistance(exploredM, settings.units, locale)}
-              {exploring ? ` · ${t('explore.trackingBadge')}` : ''}
-            </Text>
-          </View>
-        )}
-      </View>
-      <View style={styles.heroTrack}>
-        <View style={[styles.heroFill, { width: `${progress * 100}%` }]} />
-      </View>
-      <Text style={styles.heroMeta}>
-        {pois.length ? t('trips.progress', { visited, total: pois.length }) : t('trips.noPois')}
-      </Text>
-      <Pressable
-        onPress={() => router.push({ pathname: '/trips/[tripId]/map', params: { tripId: String(trip.id) } })}
-        accessibilityRole="button"
-        style={({ pressed }) => [styles.mapButton, { opacity: pressed ? 0.85 : 1 }]}
-      >
-        <Ionicons name="map" size={18} color={colors.primary} />
-        <Text style={[styles.mapButtonText, { color: colors.primary }]}>{t('map.open')}</Text>
-      </Pressable>
-    </View>
-  );
-}
+  const locateMe = async () => {
+    // A localização só é pedida quando o utilizador a quer usar (ver SPEC, secção 6).
+    const { status: perm } = await Location.requestForegroundPermissionsAsync();
+    if (perm !== 'granted') {
+      Alert.alert(t('map.locateMe'), t('map.locationDenied'));
+      return;
+    }
+    haptics.light();
+    setShowUser(true);
+    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    cameraRef.current?.flyTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 15, duration: 1200 });
+  };
 
-function Stat({ icon, value }: { icon: 'location' | 'checkmark-circle' | 'star'; value: number }) {
-  return (
-    <View style={styles.stat}>
-      <Ionicons name={icon} size={16} color="#fff" />
-      <Text style={styles.statValue}>{value}</Text>
-    </View>
-  );
-}
+  const toggleExplore = () => {
+    haptics.medium();
+    void (exploration.isActiveHere ? exploration.stop() : exploration.start());
+  };
 
-/* ---------- Separador: pontos ---------- */
+  /* ----- Ações sobre os pontos (com aviso e «Anular») ----- */
 
-function PoisTab({ header, trip, pois, reload }: { header: React.ReactElement; trip: Trip; pois: Poi[]; reload: () => Promise<void> }) {
-  const { t } = useTranslation();
-  const { locale } = useSettings();
-  const repos = useRepos();
-  const [filter, setFilter] = useState<PoiFilter>(EMPTY_FILTER);
-  const visible = useMemo(() => sortPois(filterPois(pois, filter), locale), [pois, filter, locale]);
-
-  return (
-    <FlatList
-      data={visible}
-      keyExtractor={(p) => String(p.id)}
-      contentContainerStyle={styles.list}
-      keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={
-        <>
-          {header}
-          {pois.length > 0 && <PoiFilterBar filter={filter} onChange={setFilter} days={trip.days} />}
-        </>
+  const actions: PoiActions = {
+    onToggleVisited: async (poi) => {
+      const next = !poi.visited;
+      await repos.pois.setVisited(poi.id, next);
+      if (next) haptics.success();
+      else haptics.light();
+      await reload();
+      let subtitle: string | undefined;
+      if (next) {
+        const count = await repos.pois.countVisited();
+        if (count < COLLECTOR_TARGET) {
+          subtitle = t('trip.nextMedal', { count: COLLECTOR_TARGET - count, medal: t('achievements.medal.collector') });
+        }
       }
-      ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-      renderItem={({ item }) => (
-        <PoiRow
-          poi={item}
-          onPress={() =>
-            router.push({ pathname: '/trips/[tripId]/pois/[poiId]', params: { tripId: String(trip.id), poiId: String(item.id) } })
-          }
-          onToggleFavorite={async () => {
-            await repos.pois.setFavorite(item.id, !item.favorite);
-            await reload();
-          }}
-          onToggleVisited={async () => {
-            await repos.pois.setVisited(item.id, !item.visited);
-            await reload();
-          }}
-        />
-      )}
-      ListEmptyComponent={
-        pois.length ? (
-          <EmptyState icon="funnel-outline" title={t('pois.emptyFiltered')} />
-        ) : (
-          <EmptyState icon="map-outline" title={t('pois.empty')} hint={t('pois.emptyHint')} />
-        )
-      }
-    />
-  );
-}
+      showToast({
+        icon: next ? 'checkmark-circle' : 'arrow-undo',
+        iconColor: next ? colors.explore : colors.warning,
+        title: t(next ? 'trip.visitedToast' : 'trip.unvisitedToast', { name: poi.name }),
+        subtitle,
+        actionLabel: t('trip.undo'),
+        onAction: async () => {
+          await repos.pois.setVisited(poi.id, poi.visited);
+          haptics.light();
+          await reload();
+        },
+      });
+    },
+    onToggleFavorite: async (poi) => {
+      haptics.light();
+      await repos.pois.setFavorite(poi.id, !poi.favorite);
+      await reload();
+    },
+    onPinDay: (poi) => setPinning(poi),
+  };
 
-/* ---------- Separador: alojamentos ---------- */
+  const pinTo = async (poi: Poi, pinned: number | null) => {
+    setPinning(null);
+    if (pinned === poi.pinnedDay) return;
+    await repos.pois.setPinnedDay(poi.id, pinned);
+    haptics.success();
+    await reload();
+    showToast({
+      icon: pinned === null ? 'sparkles' : 'pin',
+      iconColor: pinned === null ? colors.primary : dayColor(pinned),
+      title: pinned === null ? t('trip.unpinnedToast', { name: poi.name }) : t('trip.pinnedToast', { name: poi.name, day: pinned }),
+      actionLabel: t('trip.undo'),
+      onAction: async () => {
+        await repos.pois.setPinnedDay(poi.id, poi.pinnedDay);
+        await reload();
+      },
+    });
+  };
 
-function LodgingsTab({ header, trip, lodgings }: { header: React.ReactElement; trip: Trip; lodgings: Lodging[] }) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const missing = daysWithoutLodging(lodgings, trip.days);
-  const overlap = overlappingDays(lodgings, trip.days);
-
-  return (
-    <FlatList
-      data={lodgings}
-      keyExtractor={(l) => String(l.id)}
-      contentContainerStyle={styles.list}
-      ListHeaderComponent={
-        <>
-          {header}
-          {lodgings.length > 0 && missing.length > 0 && (
-            <Banner icon="warning-outline" text={t('lodgings.missingDays', { days: missing.join(', ') })} />
-          )}
-          {overlap.length > 0 && <Banner icon="git-merge-outline" text={t('lodgings.overlapDays', { days: overlap.join(', ') })} />}
-        </>
-      }
-      ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-      renderItem={({ item }) => (
-        <Pressable
-          onPress={() =>
-            router.push({
-              pathname: '/trips/[tripId]/lodgings/[lodgingId]',
-              params: { tripId: String(trip.id), lodgingId: String(item.id) },
-            })
-          }
-          style={({ pressed }) => [styles.lodging, shadow, { backgroundColor: colors.surface, opacity: pressed ? 0.85 : 1 }]}
-        >
-          <View style={[styles.lodgingIcon, { backgroundColor: colors.text }]}>
-            <Ionicons name="bed" size={20} color={colors.surface} />
-          </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.lodgingName, { color: colors.text }]}>{item.name}</Text>
-            {item.address ? <Text style={{ color: colors.textMuted }}>{item.address}</Text> : null}
-          </View>
-          <View style={[styles.rangePill, { backgroundColor: colors.primarySoft }]}>
-            <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 13 }}>
-              {item.fromDay === item.toDay
-                ? t('lodgings.singleDay', { n: item.fromDay })
-                : t('lodgings.range', { from: item.fromDay, to: item.toDay })}
-            </Text>
-          </View>
-        </Pressable>
-      )}
-      ListEmptyComponent={<EmptyState icon="bed-outline" title={t('lodgings.empty')} hint={t('lodgings.emptyHint')} />}
-    />
-  );
-}
-
-/* ---------- Separador: dias (roteiro) ---------- */
-
-const MODE_ICONS: Record<TransportMode, IconName> = {
-  walking: 'walk',
-  cycling: 'bicycle',
-  taxi: 'car-sport',
-  car: 'car',
-};
-
-function DaysTab({ header, trip, pois, lodgings }: { header: React.ReactElement; trip: Trip; pois: Poi[]; lodgings: Lodging[] }) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const repos = useRepos();
-  const [modes, setModes] = useState<Record<number, TransportMode>>({});
-
-  useEffect(() => {
-    void repos.itinerary.getModes(trip.id).then(setModes);
-  }, [repos, trip.id]);
-
-  const plan = useMemo(() => planItinerary({ days: trip.days, pois, lodgings }), [trip.days, pois, lodgings]);
-  const routes = useDayRoutes(plan, modes, repos.itinerary);
-  const hasKey = orsApiKey() !== null;
-
-  const changeMode = async (day: number, mode: TransportMode | null) => {
-    await repos.itinerary.setMode(trip.id, day, mode);
+  const changeMode = async (d: number, mode: TransportMode | null) => {
+    haptics.select();
+    await repos.itinerary.setMode(trip.id, d, mode);
     setModes(await repos.itinerary.getModes(trip.id));
   };
 
-  return (
-    <FlatList
-      data={plan.days}
-      keyExtractor={(d) => String(d.day)}
-      contentContainerStyle={styles.list}
-      ListHeaderComponent={
-        <>
-          {header}
-          {!hasKey && pois.some((p) => p.coordinates) && <Banner icon="information-circle-outline" text={t('itinerary.noKey')} />}
-          {plan.unplaced.length > 0 && (
-            <Banner icon="alert-circle-outline" text={t('itinerary.unplaced', { count: plan.unplaced.length })} />
-          )}
-          <Text style={{ color: colors.textMuted, marginBottom: 12 }}>{t('itinerary.hint')}</Text>
-        </>
-      }
-      ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
-      renderItem={({ item }) => (
-        <DayCard
-          trip={trip}
-          planned={item}
-          route={routes[item.day]}
-          chosenMode={modes[item.day] ?? null}
-          onChangeMode={(m) => changeMode(item.day, m)}
+  const selectedPoi = selection?.kind === 'poi' ? pois.find((p) => p.id === selection.id) : undefined;
+  const selectedLodging = selection?.kind === 'lodging' ? lodgings.find((l) => l.id === selection.id) : undefined;
+  const dates = trip.startDate
+    ? `${formatDate(trip.startDate, locale)} – ${formatDate(endDate(trip.startDate, trip.days), locale)}`
+    : t('common.days', { count: trip.days });
+  const exploredLabel =
+    exploration.isActiveHere || exploration.distanceM > 0
+      ? `${
+          exploration.stats
+            ? `${t('explore.percent', { percent: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(exploration.stats.percent) })} · `
+            : ''
+        }${formatDistance(exploration.stats ? exploration.stats.exploredM : exploration.distanceM, settings.units, locale)}`
+      : null;
+
+  /* ----- Cabeçalho do painel (sempre visível) ----- */
+
+  const route = day !== null ? routes[day] : undefined;
+  const dayStops = planned?.stops ?? [];
+  const nextStop = dayStops.find((p) => !p.visited);
+  const visitedAll = pois.filter((p) => p.visited).length;
+  const ringProgress = planned ? (dayStops.length ? dayStops.filter((p) => p.visited).length / dayStops.length : 0) : pois.length ? visitedAll / pois.length : 0;
+  const ringLabel = planned ? `${dayStops.filter((p) => p.visited).length}/${dayStops.length}` : `${visitedAll}/${pois.length}`;
+  const mode = day !== null ? (modes[day] ?? planned?.suggestedMode ?? 'walking') : null;
+
+  const sheetHeader = (
+    <View style={{ paddingBottom: 14, gap: 14 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
+        <DayPill label={t('trip.all')} selected={day === null} color={colors.text} onPress={() => chooseDay(null)} />
+        {plan.days.map((d) => (
+          <DayPill
+            key={d.day}
+            label={`${t('common.day', { n: d.day })}${d.day === todayDay ? ` · ${t('trip.today')}` : ''}`}
+            sublabel={trip.startDate ? formatDate(dateForDay(trip.startDate, d.day), locale, { weekday: 'short' }) : undefined}
+            selected={day === d.day}
+            color={dayColor(d.day)}
+            onPress={() => chooseDay(d.day)}
+          />
+        ))}
+      </ScrollView>
+
+      <View style={styles.summaryRow}>
+        <ProgressRing
+          progress={ringProgress}
+          size={54}
+          stroke={6}
+          color={day !== null ? dayColor(day) : colors.primary}
+          trackColor={colors.surfaceAlt}
+          labelColor={colors.text}
+          label={ringLabel}
+          accessibilityLabel={t('trips.progress', { visited: planned ? dayStops.filter((p) => p.visited).length : visitedAll, total: planned ? dayStops.length : pois.length })}
         />
-      )}
-    />
-  );
-}
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ color: colors.text, fontFamily: fonts.display, fontSize: 18 }} numberOfLines={1}>
+            {planned
+              ? route
+                ? `${formatDistance(route.distanceM, settings.units, locale)} · ${formatDuration(route.durationS)}`
+                : dayStops.length
+                  ? t('trip.summaryDay', { count: dayStops.length })
+                  : t('itinerary.freeDay')
+              : t('trip.summaryAll', { total: pois.length, visited: visitedAll })}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {mode && route && (
+              <View style={[styles.modeTag, { backgroundColor: colors.primarySoft }]}>
+                <Ionicons name={MODE_ICONS[mode]} size={13} color={colors.primary} />
+                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>{t(`itinerary.modes.${mode}`)}</Text>
+              </View>
+            )}
+            <Text style={{ color: colors.textMuted, fontSize: 13, flex: 1 }} numberOfLines={1}>
+              {planned
+                ? nextStop
+                  ? t('home.next', { name: nextStop.name })
+                  : dayStops.length
+                    ? t('home.dayDone')
+                    : ''
+                : dates}
+            </Text>
+          </View>
+        </View>
+      </View>
 
-function DayCard({
-  trip,
-  planned,
-  route,
-  chosenMode,
-  onChangeMode,
-}: {
-  trip: Trip;
-  planned: PlannedDay;
-  route: DayRoute | undefined;
-  chosenMode: TransportMode | null;
-  onChangeMode: (m: TransportMode | null) => void;
-}) {
-  const { t } = useTranslation();
-  const { colors } = useTheme();
-  const { settings, locale } = useSettings();
-  const [picking, setPicking] = useState(false);
-  const color = dayColor(planned.day);
-  const mode = chosenMode ?? planned.suggestedMode;
-  const hasRoute = planned.waypoints.length >= 2;
-  const startsAtLodging = !!planned.lodging?.coordinates && planned.stops.length > 0;
-  const openPoi = (p: Poi) =>
-    router.push({ pathname: '/trips/[tripId]/pois/[poiId]', params: { tripId: String(trip.id), poiId: String(p.id) } });
-  const legLabel = (i: number) => {
-    const leg = route?.legs[i];
-    if (!leg) return null;
-    return `${formatDistance(leg.distanceM, settings.units, locale)} · ${formatDuration(leg.durationS)}`;
-  };
+      <View style={styles.actionsRow}>
+        <PressableScale
+          onPress={toggleExplore}
+          disabled={exploration.busy}
+          accessibilityRole="button"
+          accessibilityLabel={exploration.isActiveHere ? t('explore.stop') : t('explore.start')}
+          style={[styles.exploreButton, { backgroundColor: exploration.isActiveHere ? colors.danger : colors.explore, opacity: exploration.busy ? 0.6 : 1 }]}
+        >
+          <Ionicons name={exploration.isActiveHere ? 'stop' : 'footsteps'} size={20} color={exploration.isActiveHere ? '#fff' : colors.exploreText} />
+          <Text style={{ color: exploration.isActiveHere ? '#fff' : colors.exploreText, fontWeight: '800', fontSize: 16 }}>
+            {exploration.isActiveHere ? t('explore.stop') : t('explore.start')}
+          </Text>
+        </PressableScale>
+        <PressableScale
+          onPress={() => sheetRef.current?.expand()}
+          accessibilityRole="button"
+          accessibilityLabel={t('trip.expand')}
+          style={[styles.squareButton, { backgroundColor: colors.surfaceAlt }]}
+        >
+          <Ionicons name="list" size={22} color={colors.text} />
+        </PressableScale>
+      </View>
+    </View>
+  );
 
   return (
-    <View style={[styles.dayCard, shadow, { backgroundColor: colors.surface, borderTopColor: color }]}>
-      <View style={styles.dayHeader}>
-        <View style={[styles.dayNumber, { backgroundColor: color }]}>
-          <Text style={{ color: '#fff', fontWeight: '800' }}>{planned.day}</Text>
-        </View>
-        <Text style={[styles.dayTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
-          {trip.startDate
-            ? t('common.dayWithDate', {
-                n: planned.day,
-                date: formatDate(dateForDay(trip.startDate, planned.day), locale, { weekday: 'long' }),
-              })
-            : t('common.day', { n: planned.day })}
-        </Text>
-        {hasRoute && (
-          <Pressable
-            onPress={() => setPicking((v) => !v)}
-            accessibilityRole="button"
-            accessibilityLabel={t('itinerary.chooseMode')}
-            style={[styles.modeChip, { backgroundColor: colors.primarySoft }]}
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Map
+        style={StyleSheet.absoluteFill}
+        mapStyle={mapStyleFor(dark)}
+        onPress={() => setSelection(null)}
+        compass
+        compassPosition={{ top: insets.top + 70, right: 12 }}
+        attribution
+        attributionPosition={{ top: insets.top + 70, left: 8 }}
+        logo={false}
+      >
+        <Camera ref={cameraRef} initialViewState={initialView} />
+
+        {exploration.area && (exploration.isActiveHere || exploration.distanceM > 0) && (
+          <GeoJSONSource id="explore-area" data={areaOutline(exploration.area)}>
+            <Layer
+              type="line"
+              id="explore-area-line"
+              paint={{ 'line-color': colors.explore, 'line-width': 2, 'line-opacity': 0.6, 'line-dasharray': [2, 2] }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {/* Ruas exploradas: traço largo e semitransparente que "pinta" as ruas por onde já passaste. */}
+        {shadedLines.length > 0 && (
+          <GeoJSONSource id="explored" data={{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: shadedLines } }}>
+            <Layer
+              type="line"
+              id="explored-glow"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': colors.explore,
+                'line-opacity': 0.28,
+                'line-blur': 4,
+                'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 4, 15, 16, 18, 60],
+              }}
+            />
+            <Layer
+              type="line"
+              id="explored-core"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{ 'line-color': colors.explore, 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 18, 5] }}
+            />
+          </GeoJSONSource>
+        )}
+
+        {routeDays.map((d) => {
+          const r = routes[d.day];
+          // Sem rota real (estimativa), liga as paragens em linha reta, a tracejado.
+          const coordinates = r?.geometry ?? d.waypoints.map((w) => [w.longitude, w.latitude] as [number, number]);
+          if (coordinates.length < 2) return null;
+          return (
+            <GeoJSONSource
+              key={`route-${d.day}-${r?.estimated ? 'e' : 'r'}`}
+              id={`route-${d.day}`}
+              data={{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } }}
+            >
+              <Layer
+                type="line"
+                id={`route-line-${d.day}`}
+                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+                paint={{
+                  'line-color': dayColor(d.day),
+                  'line-width': day === null ? 4 : 6,
+                  'line-opacity': day === null ? 0.7 : 0.9,
+                  ...(r && !r.estimated ? {} : { 'line-dasharray': [1, 2] }),
+                }}
+              />
+            </GeoJSONSource>
+          );
+        })}
+
+        {locatedLodgings.map((l) => (
+          <Marker
+            key={`l${l.id}`}
+            id={`lodging-${l.id}`}
+            lngLat={lngLat(l.coordinates!)}
+            onPress={() => {
+              haptics.select();
+              setSelection({ kind: 'lodging', id: l.id });
+            }}
           >
-            <Ionicons name={MODE_ICONS[mode]} size={16} color={colors.primary} />
-            <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 13 }}>{t(`itinerary.modes.${mode}`)}</Text>
-          </Pressable>
+            <LodgingMarkerView selected={selection?.kind === 'lodging' && selection.id === l.id} />
+          </Marker>
+        ))}
+
+        {visible.map((p) => (
+          <Marker
+            key={`p${p.id}`}
+            id={`poi-${p.id}`}
+            lngLat={lngLat(p.coordinates!)}
+            onPress={() => {
+              haptics.select();
+              setSelection({ kind: 'poi', id: p.id });
+            }}
+          >
+            <PoiMarkerView
+              poi={p}
+              selected={selection?.kind === 'poi' && selection.id === p.id}
+              order={orderInDay.get(p.id)}
+              orderColor={day !== null ? dayColor(day) : undefined}
+            />
+          </Marker>
+        ))}
+
+        {(showUser || exploration.isActiveHere) && <UserLocation accuracy heading />}
+      </Map>
+
+      {/* Barra de topo a flutuar */}
+      <Animated.View entering={FadeIn.duration(250)} style={[styles.topBar, { top: insets.top + 8 }]}>
+        <RoundButton icon="chevron-back" label={t('trip.back')} onPress={() => router.back()} />
+        <View style={[styles.titlePill, shadow, { backgroundColor: colors.surface }]}>
+          <Text style={{ color: colors.text, fontFamily: fonts.display, fontSize: 16 }} numberOfLines={1}>
+            {trip.name}
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+            {dates}
+          </Text>
+        </View>
+        <RoundButton
+          icon="sparkles"
+          tint={colors.primary}
+          label={t('agent.open')}
+          onPress={() => router.push({ pathname: '/trips/[tripId]/agent', params: tripParams })}
+        />
+        <RoundButton
+          icon="create-outline"
+          label={t('trips.edit')}
+          onPress={() => router.push({ pathname: '/trips/[tripId]/edit', params: tripParams })}
+        />
+      </Animated.View>
+
+      {exploredLabel && (
+        <Animated.View entering={FadeInUp.springify().damping(18)} style={[styles.explorePill, shadow, { top: insets.top + 66, backgroundColor: colors.surface }]}>
+          {exploration.isActiveHere ? (
+            <View style={[styles.recDot, { backgroundColor: colors.danger }]} />
+          ) : (
+            <Ionicons name="footsteps" size={14} color={colors.explore} />
+          )}
+          <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>{exploredLabel}</Text>
+          {exploration.areaStatus === 'loading' && <ActivityIndicator size="small" color={colors.explore} />}
+          {exploration.areaStatus === 'error' && (
+            <IconButton icon="refresh" color={colors.warning} size={16} label={t('explore.retryStreets')} onPress={exploration.reloadArea} />
+          )}
+          {!exploration.isActiveHere && (
+            <IconButton icon="trash-outline" color={colors.textMuted} size={16} label={t('explore.clear')} onPress={exploration.clear} />
+          )}
+        </Animated.View>
+      )}
+
+      <View style={[styles.mapButtons, { top: insets.top + (exploredLabel ? 112 : 70) }]}>
+        <RoundButton icon="locate" tint={colors.primary} label={t('map.locateMe')} onPress={locateMe} />
+        {bounds && (
+          <RoundButton icon="scan-outline" tint={colors.primary} label={t('map.fitAll')} onPress={() => chooseDay(day)} />
         )}
       </View>
 
-      {picking && (
-        <View style={styles.modeRow}>
-          <Chip
-            label={`${t('itinerary.auto')} (${t(`itinerary.modes.${planned.suggestedMode}`)})`}
-            selected={chosenMode === null}
-            onPress={() => {
-              onChangeMode(null);
-              setPicking(false);
+      {!bounds && (
+        <View style={[styles.emptyCard, shadow, { top: insets.top + 130, backgroundColor: colors.surface }]}>
+          <EmptyState icon="map-outline" title={t('map.empty')} hint={t('map.emptyHint')} />
+        </View>
+      )}
+
+      <BottomSheet ref={sheetRef} header={sheetHeader} topOffset={insets.top + 60} expandLabel={t('trip.expand')}>
+        <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+          <SegmentedControl<Tab>
+            value={tab}
+            onChange={(v) => {
+              haptics.select();
+              setTab(v);
             }}
+            options={[
+              { value: 'pois', label: t('tripTabs.pois'), icon: 'location' },
+              { value: 'days', label: t('tripTabs.days'), icon: 'calendar' },
+              { value: 'lodgings', label: t('tripTabs.lodgings'), icon: 'bed' },
+            ]}
           />
-          {TRANSPORT_MODES.map((m) => (
-            <Chip
-              key={m}
-              label={t(`itinerary.modes.${m}`)}
-              icon={MODE_ICONS[m]}
-              selected={chosenMode === m}
-              onPress={() => {
-                onChangeMode(m);
-                setPicking(false);
+          <View style={styles.addRow}>
+            <AddButton
+              icon="add"
+              label={t('trip.addPoi')}
+              onPress={() => router.push({ pathname: '/trips/[tripId]/pois/new', params: tripParams })}
+            />
+            <AddButton
+              icon="bed-outline"
+              label={t('trip.addLodging')}
+              onPress={() => router.push({ pathname: '/trips/[tripId]/lodgings/new', params: tripParams })}
+            />
+          </View>
+          {tab === 'pois' && <PoisSection trip={trip} pois={pois} plan={plan} selectedDay={day} actions={actions} />}
+          {tab === 'days' && (
+            <DaysSection
+              trip={trip}
+              plan={plan}
+              routes={routes}
+              modes={modes}
+              hasLocatedPois={located.length > 0}
+              onChangeMode={changeMode}
+              onShowDay={(d) => {
+                sheetRef.current?.collapse();
+                chooseDay(d);
               }}
             />
-          ))}
-        </View>
-      )}
-
-      {hasRoute && route && (
-        <View style={styles.summary}>
-          <Text style={[styles.summaryText, { color: colors.text }]}>
-            {formatDistance(route.distanceM, settings.units, locale)} · {formatDuration(route.durationS)}
-          </Text>
-          {route.status === 'loading' ? (
-            <Text style={{ color: colors.textMuted, fontSize: 13 }}>{t('itinerary.calculating')}</Text>
-          ) : route.estimated ? (
-            <Text style={{ color: colors.textMuted, fontSize: 13 }}>({t('itinerary.estimate')})</Text>
-          ) : null}
-          {chosenMode === null && <Text style={{ color: colors.textMuted, fontSize: 13 }}>· {t('itinerary.suggested')}</Text>}
-        </View>
-      )}
-      {route?.error && <Text style={{ color: colors.warning, fontSize: 13 }}>{t('itinerary.routeError')}</Text>}
-
-      {planned.stops.length === 0 ? (
-        <Text style={{ color: colors.textMuted, fontSize: 14 }}>{t('itinerary.freeDay')}</Text>
-      ) : (
-        <View style={styles.timeline}>
-          {startsAtLodging ? (
-            <TimelineRow icon="bed" color={colors.text} label={`${planned.lodging!.name} · ${t('itinerary.start')}`} />
-          ) : (
-            <Text style={{ color: colors.textMuted, fontSize: 13 }}>{t('itinerary.noLodging')}</Text>
           )}
-          {planned.stops.map((p, i) => {
-            const legIndex = startsAtLodging ? i : i - 1;
-            const leg = legIndex >= 0 ? legLabel(legIndex) : null;
-            return (
-              <View key={p.id}>
-                {leg && <Text style={[styles.leg, { color: colors.textMuted, borderLeftColor: color }]}>{leg}</Text>}
-                <Pressable onPress={() => openPoi(p)} style={styles.stopRow}>
-                  <View style={[styles.stopNumber, { borderColor: color }]}>
-                    <Text style={{ color, fontWeight: '800', fontSize: 12 }}>{i + 1}</Text>
-                  </View>
-                  <CategoryIcon category={p.category} size={24} visited={p.visited} />
-                  <Text style={{ color: p.visited ? colors.textMuted : colors.text, flex: 1 }} numberOfLines={1}>
-                    {p.name}
-                  </Text>
-                  {p.pinnedDay !== null && <Ionicons name="pin" size={14} color={colors.textMuted} />}
-                </Pressable>
-              </View>
-            );
-          })}
-          {startsAtLodging && (
-            <>
-              {legLabel(planned.stops.length) && (
-                <Text style={[styles.leg, { color: colors.textMuted, borderLeftColor: color }]}>{legLabel(planned.stops.length)}</Text>
-              )}
-              <TimelineRow icon="bed-outline" color={colors.text} label={t('itinerary.end')} />
-            </>
-          )}
-        </View>
-      )}
+          {tab === 'lodgings' && <LodgingsSection trip={trip} lodgings={lodgings} />}
+        </ScrollView>
+      </BottomSheet>
 
-      {planned.unlocated.length > 0 && (
-        <Text style={{ color: colors.warning, fontSize: 13 }}>
-          {t('itinerary.unlocated', { names: planned.unlocated.map((p) => p.name).join(', ') })}
-        </Text>
-      )}
-
-      {hasRoute && (
-        <Pressable
-          onPress={() =>
-            router.push({ pathname: '/trips/[tripId]/map', params: { tripId: String(trip.id), day: String(planned.day) } })
+      {selectedPoi && (
+        <PoiCard
+          poi={selectedPoi}
+          lodgings={lodgings}
+          bottom={insets.bottom + 12}
+          onClose={() => setSelection(null)}
+          onEdit={() =>
+            router.push({ pathname: '/trips/[tripId]/pois/[poiId]', params: { tripId: String(id), poiId: String(selectedPoi.id) } })
           }
-          style={styles.dayMapLink}
-        >
-          <Ionicons name="map-outline" size={16} color={colors.primary} />
-          <Text style={{ color: colors.primary, fontWeight: '700' }}>{t('itinerary.viewDay')}</Text>
-        </Pressable>
+          onToggleFavorite={() => actions.onToggleFavorite(selectedPoi)}
+          onToggleVisited={() => actions.onToggleVisited(selectedPoi)}
+        />
       )}
+
+      {selectedLodging && (
+        <LodgingCard
+          lodging={selectedLodging}
+          bottom={insets.bottom + 12}
+          onClose={() => setSelection(null)}
+          onEdit={() =>
+            router.push({
+              pathname: '/trips/[tripId]/lodgings/[lodgingId]',
+              params: { tripId: String(id), lodgingId: String(selectedLodging.id) },
+            })
+          }
+        />
+      )}
+
+      <Toast toast={toast} onHide={hideToast} bottom={insets.bottom + (selection ? 190 : 16)} />
+
+      <PinDayModal
+        poi={pinning}
+        days={trip.days}
+        startDate={trip.startDate}
+        onClose={() => setPinning(null)}
+        onPick={(d) => pinning && void pinTo(pinning, d)}
+      />
     </View>
   );
 }
 
-function TimelineRow({ icon, color, label }: { icon: IconName; color: string; label: string }) {
+/* ---------- Peças pequenas ---------- */
+
+function RoundButton({ icon, label, onPress, tint }: { icon: IconName; label: string; onPress: () => void; tint?: string }) {
+  const { colors } = useTheme();
   return (
-    <View style={styles.stopRow}>
-      <Ionicons name={icon} size={18} color={color} style={{ width: 24, textAlign: 'center' }} />
-      <Text style={{ color, flex: 1 }} numberOfLines={1}>
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      scaleTo={0.9}
+      style={[styles.round, shadow, { backgroundColor: colors.surface }]}
+    >
+      <Ionicons name={icon} size={20} color={tint ?? colors.text} />
+    </PressableScale>
+  );
+}
+
+function DayPill({
+  label,
+  sublabel,
+  selected,
+  color,
+  onPress,
+}: {
+  label: string;
+  sublabel?: string;
+  selected: boolean;
+  color: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      style={[styles.pill, selected ? { backgroundColor: color } : { backgroundColor: colors.surfaceAlt }]}
+    >
+      {!selected && <View style={[styles.pillDot, { backgroundColor: color }]} />}
+      <Text style={{ color: selected ? (color === colors.text ? colors.surface : '#fff') : colors.text, fontWeight: '700', fontSize: 14 }}>
         {label}
       </Text>
-    </View>
+      {sublabel ? (
+        <Text style={{ color: selected ? 'rgba(255,255,255,0.8)' : colors.textMuted, fontSize: 12 }}>{sublabel}</Text>
+      ) : null}
+    </PressableScale>
+  );
+}
+
+function AddButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <PressableScale
+      onPress={() => {
+        haptics.light();
+        onPress();
+      }}
+      accessibilityRole="button"
+      style={[styles.addButton, { borderColor: colors.border }]}
+    >
+      <Ionicons name={icon} size={18} color={colors.primary} />
+      <Text style={{ color: colors.primary, fontWeight: '700' }}>{label}</Text>
+    </PressableScale>
+  );
+}
+
+function PinDayModal({
+  poi,
+  days,
+  startDate,
+  onClose,
+  onPick,
+}: {
+  poi: Poi | null;
+  days: number;
+  startDate: string | null;
+  onClose: () => void;
+  onPick: (day: number | null) => void;
+}) {
+  const { t } = useTranslation();
+  const { colors, fonts } = useTheme();
+  const { locale } = useSettings();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={poi !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={t('trip.close')}>
+        <Pressable style={[styles.modalCard, { backgroundColor: colors.surface, paddingBottom: insets.bottom + 18 }]}>
+          <Text style={{ color: colors.text, fontFamily: fonts.display, fontSize: 18 }} numberOfLines={2}>
+            {poi ? t('trip.pinTitle', { name: poi.name }) : ''}
+          </Text>
+          <View style={styles.modalGrid}>
+            {Array.from({ length: days }, (_, i) => i + 1).map((d) => {
+              const selected = poi?.pinnedDay === d;
+              return (
+                <PressableScale
+                  key={d}
+                  onPress={() => onPick(d)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={[styles.modalDay, { backgroundColor: selected ? dayColor(d) : colors.surfaceAlt, borderColor: dayColor(d) }]}
+                >
+                  <Text style={{ color: selected ? '#fff' : colors.text, fontWeight: '800' }}>{t('common.day', { n: d })}</Text>
+                  {startDate && (
+                    <Text style={{ color: selected ? 'rgba(255,255,255,0.85)' : colors.textMuted, fontSize: 12 }}>
+                      {formatDate(dateForDay(startDate, d), locale, { weekday: 'short', day: 'numeric' })}
+                    </Text>
+                  )}
+                </PressableScale>
+              );
+            })}
+          </View>
+          <PressableScale
+            onPress={() => onPick(null)}
+            accessibilityRole="button"
+            style={[styles.unpin, { backgroundColor: poi?.pinnedDay === null ? colors.primarySoft : colors.surfaceAlt }]}
+          >
+            <Ionicons name="sparkles" size={18} color={colors.primary} />
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>{t('trip.unpin')}</Text>
+          </PressableScale>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { padding: 16, paddingBottom: 120 },
-  hero: { borderRadius: 18, padding: 18, gap: 6 },
-  heroRoute: { color: '#fff', fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
-  heroMeta: { color: 'rgba(255,255,255,0.85)', fontSize: 14 },
-  heroStats: { flexDirection: 'row', gap: 16, marginTop: 6 },
-  stat: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  statValue: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  heroTrack: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)', marginTop: 8, overflow: 'hidden' },
-  heroFill: { height: 6, borderRadius: 3, backgroundColor: '#fff' },
-  mapButton: {
+  topBar: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  titlePill: { flex: 1, height: 46, borderRadius: 23, paddingHorizontal: 16, justifyContent: 'center' },
+  round: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  explorePill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 6,
+    minHeight: 36,
+    borderRadius: 999,
+  },
+  recDot: { width: 9, height: 9, borderRadius: 5 },
+  mapButtons: { position: 'absolute', right: 12, gap: 10 },
+  emptyCard: { position: 'absolute', left: 16, right: 16, borderRadius: 18 },
+  pills: { gap: 8, paddingHorizontal: 16 },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, height: 38, borderRadius: 19 },
+  pillDot: { width: 8, height: 8, borderRadius: 4 },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 },
+  modeTag: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  actionsRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16 },
+  exploreButton: { flex: 1, height: 52, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  squareButton: { width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  sheetContent: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40, gap: 14 },
+  addRow: { flexDirection: 'row', gap: 10 },
+  addButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#fff',
+    gap: 6,
+    height: 42,
     borderRadius: 12,
-    paddingVertical: 11,
-    marginTop: 10,
+    borderWidth: 1,
+    borderStyle: 'dashed',
   },
-  mapButtonText: { fontSize: 15, fontWeight: '700' },
-  lodging: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14 },
-  lodgingIcon: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  lodgingName: { fontSize: 16, fontWeight: '600' },
-  rangePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  dayCard: { borderRadius: 14, padding: 14, gap: 10, borderTopWidth: 4 },
-  modeChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
-  modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  summary: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  summaryText: { fontSize: 16, fontWeight: '700' },
-  timeline: { gap: 2 },
-  stopRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 },
-  stopNumber: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  leg: { fontSize: 12, marginLeft: 10, paddingLeft: 20, borderLeftWidth: 2, paddingVertical: 2 },
-  dayMapLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 4 },
-  dayHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dayNumber: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  dayTitle: { fontSize: 16, fontWeight: '700' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  modalCard: { borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, gap: 16 },
+  modalGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  modalDay: { width: '30%', flexGrow: 1, paddingVertical: 12, borderRadius: 14, alignItems: 'center', gap: 2, borderWidth: 2 },
+  unpin: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 14 },
 });

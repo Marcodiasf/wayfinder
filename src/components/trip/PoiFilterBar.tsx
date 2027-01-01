@@ -13,12 +13,15 @@ export function PoiFilterBar({
   onChange,
   days,
   showSearch = true,
+  hideDays = false,
 }: {
   filter: PoiFilter;
   onChange: (f: PoiFilter) => void;
   days: number;
   /** No mapa a pesquisa por texto fica escondida para não tapar o mapa. */
   showSearch?: boolean;
+  /** Esconde a linha dos dias (no painel da viagem o dia escolhe-se em cima). */
+  hideDays?: boolean;
 }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -87,7 +90,7 @@ export function PoiFilterBar({
         ))}
       </ScrollView>
 
-      {days > 1 && (
+      {days > 1 && !hideDays && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           <Chip label={t('common.all')} selected={filter.day === 'all'} onPress={() => set({ day: 'all' })} />
           {Array.from({ length: days }, (_, i) => i + 1).map((d) => (
@@ -111,7 +114,7 @@ export function PoiFilterBar({
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 10, paddingBottom: 12 },
+  wrap: { gap: 10, paddingBottom: 4 },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
